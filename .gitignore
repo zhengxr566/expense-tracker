@@ -1,0 +1,9 @@
+# 个人财务数据 — 不要上传（仓库是公开的）
+*.xlsx
+*.xls
+data/
+tools/raw.json
+kakeibo*.json
+kakeibo*.csv
+__pycache__/
+.claude/

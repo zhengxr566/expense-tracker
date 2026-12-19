@@ -24,6 +24,7 @@ const yms = Object.keys(raw.months).sort();
 for (const ym of yms) {
   data.months[ym] = { status: ym <= cutoff ? 'actual' : 'forecast', v: { ...raw.months[ym].v }, notes: raw.months[ym].notes };
 }
+E.migrate(data); // v1 项目 → 支付方式 × 分类
 
 const pairs = [['remain', 'ov_remain'], ['mizuhoBal', 'ov_mizuho'], ['nisaP', 'ov_nisaP'], ['nisaV', 'ov_nisaV'], ['huBal', 'ov_hu']];
 const close = (a, b) => Math.abs(a - b) < 0.5;

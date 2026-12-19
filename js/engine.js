@@ -1,146 +1,156 @@
-/* 记账 计算引擎 — 与 记账.xlsx 的公式逻辑对应
+/* 记账 计算引擎 v2 — 支付方式 × 支出分类
  * 浏览器中挂到 window.Engine；Node 中 module.exports。
+ *
+ * 支出 = 各支付方式的合计（クレジットカード = 請求額）
+ *   - 每个支付方式的金额可以分配到「支出分类」(二级：大分類 > 小分類)
+ *   - kind 'total'：输入合计（如カード請求額），未分配的余额自动归入默认分类
+ *   - kind 'items'：合计 = 各分类明细之和（如口座引落）
+ * 分类合计 = 所有支付方式分配到该分类的金额之和 → 自动反映到支出
+ *
+ * 月度值 key：收入等固定 key（age, tax …），
+ *   't:<方式>' = 支付方式合计，'a:<方式>:<分类>' = 分配额，'ov_*' = 余额实绩
  */
 (function (root) {
   'use strict';
 
-  // ---- 输入项目 (kind: 'in' = 收入方向, 'out' = 支出方向, 'bal' = 余额实绩调整) ----
-  // auto: 留空时自动计算的项目
   const INPUTS = {
-    // 收入（ゆうちょ）
     age: '年齢給', edu: '学歴給', duty: '職務給', skill: '職能給', base_other: '基本給（一括）',
     overtime: '超勤手当', adjust_in: '支出調整', bonus: '賞金', perf: '業績給',
     tax: '所得税', social: '社保合計', union: '職員会費', commute: '通勤',
-    // イオンVISA
-    aeon_total: 'イオンVISA 請求額', aeon_mobile: '楽天モバイル', aeon_youtube: 'Youtube',
-    aeon_electric: '電気代（HTB)', aeon_gas: 'ガス（東急）', aeon_internet: 'インターネット',
-    aeon_fit365: 'fit365', aeon_amazon: 'Amazon会費', aeon_sub: 'サブスク（Gimmy/Preply等）',
-    aeon_car: '車関連',
-    // セブンVISA
-    seven_total: 'セブンVISA 請求額', seven_internet: 'インターネット', seven_electric: '電気代（HTB)', seven_gas: 'ガス（東急）',
-    // 固定費（口座）
-    rent: '家賃', water: '水道代', bank_sub: 'fit365/サブスク（口座）',
-    // 生活費
-    master: 'Master_あお（スーパー）', vpass: 'Vpass', paypay: 'Paypay', cash: '現金',
-    living_adjust: '支出調整', jcb: 'JCB_MIZUHO', hu: '胡 (711)',
-    car: '車', other: 'その他',
-    // 貯蓄・投資
     mizuho_in: 'Mizuho入金', mizuho: 'Mizuho貯金（振替）', nisa_t: 'NISA（積立）', nisa_g: 'NISA（成長）',
     nisa_adj: 'NISA支出調整金入金', profit: 'NISA月利益',
-    // 余额实绩（任意，填写后覆盖计算值，之后的月份从此值继续）
     ov_remain: '今月残り', ov_mizuho: 'Mizuho貯金残高', ov_nisaP: 'NISA元金', ov_nisaV: 'NISA運用資産', ov_hu: '胡 (711) 残高',
   };
-
-  const AEON_FIXED = ['aeon_mobile', 'aeon_youtube', 'aeon_electric', 'aeon_gas', 'aeon_internet', 'aeon_fit365', 'aeon_amazon', 'aeon_sub'];
-  const SEVEN_FIXED = ['seven_internet', 'seven_electric', 'seven_gas'];
   const OVERRIDES = ['ov_remain', 'ov_mizuho', 'ov_nisaP', 'ov_nisaV', 'ov_hu'];
 
-  // ---- 表格布局（行 = 项目），c: 计算行；i: 输入行；lvl: 缩进 ----
-  const LAYOUT = [
-    { c: 'prevRemain', l: '先月残り', cls: 'bal' },
-    { h: '収入（ゆうちょ）' },
-    { c: 'takehome', l: 'IBS 手取り', cls: 'sum strong' },
-    { c: 'gross', l: '収入（総支給）', cls: 'sum', lvl: 1 },
-    { c: 'base', l: '基本給', cls: 'sum', lvl: 2 },
-    { i: 'age', lvl: 3 }, { i: 'edu', lvl: 3 }, { i: 'duty', lvl: 3 }, { i: 'skill', lvl: 3 }, { i: 'base_other', lvl: 3 },
-    { i: 'overtime', lvl: 2 }, { i: 'adjust_in', lvl: 2 }, { i: 'bonus', lvl: 2 }, { i: 'perf', lvl: 2 },
-    { i: 'tax', lvl: 1, neg: true }, { i: 'social', lvl: 1, neg: true }, { i: 'union', lvl: 1, neg: true }, { i: 'commute', lvl: 1 },
-    { h: 'クレジットカード' },
-    { i: 'aeon_total', cls: 'card' },
-    { i: 'aeon_mobile', lvl: 1 }, { i: 'aeon_youtube', lvl: 1 }, { i: 'aeon_electric', lvl: 1 }, { i: 'aeon_gas', lvl: 1 },
-    { i: 'aeon_internet', lvl: 1 }, { i: 'aeon_fit365', lvl: 1 }, { i: 'aeon_amazon', lvl: 1 }, { i: 'aeon_sub', lvl: 1 }, { i: 'aeon_car', lvl: 1 },
-    { c: 'aeonLiving', l: 'イオン 生活費', cls: 'sum', lvl: 1 },
-    { i: 'seven_total', cls: 'card' },
-    { i: 'seven_internet', lvl: 1 }, { i: 'seven_electric', lvl: 1 }, { i: 'seven_gas', lvl: 1 },
-    { c: 'sevenLiving', l: 'セブン 生活費', cls: 'sum', lvl: 1 },
-    { h: '支出' },
-    { c: 'fixed', l: '固定費', cls: 'sum strong' },
-    { i: 'rent', lvl: 1 }, { i: 'water', lvl: 1 }, { i: 'bank_sub', lvl: 1 },
-    { c: 'fixedCard', l: 'カード払い固定費', cls: 'sum', lvl: 1 },
-    { c: 'living', l: '生活費', cls: 'sum strong' },
-    { i: 'master', lvl: 1 }, { c: 'aeonLiving', l: 'VISA_イオン', lvl: 1 }, { c: 'sevenLiving', l: 'VISA_セブン', lvl: 1 },
-    { i: 'vpass', lvl: 1 }, { i: 'paypay', lvl: 1 }, { i: 'cash', lvl: 1 }, { i: 'living_adjust', lvl: 1 }, { i: 'jcb', lvl: 1 }, { i: 'hu', lvl: 1 },
-    { c: 'carTotal', l: '車（カード分含む）', cls: 'sum strong' }, { i: 'car', lvl: 1 },
-    { i: 'other', cls: 'strong' },
-    { c: 'spend', l: '支出合計', cls: 'sum strong total' },
-    { h: '貯蓄・投資' },
-    { i: 'mizuho_in' }, { i: 'mizuho' }, { i: 'nisa_t' }, { i: 'nisa_g' },
-    { i: 'nisa_adj', auto: 'nisaAdj', hint: '空欄なら −(JCB+胡)' },
-    { h: '残高' },
-    { c: 'remain', l: '今月残り', ov: 'ov_remain', cls: 'bal strong' },
-    { c: 'mizuhoBal', l: 'Mizuho貯金', ov: 'ov_mizuho', cls: 'bal' },
-    { c: 'nisaP', l: 'NISA元金', ov: 'ov_nisaP', cls: 'bal' },
-    { c: 'nisaV', l: 'NISA運用資産', ov: 'ov_nisaV', cls: 'bal' },
-    { i: 'profit', auto: 'profitCalc', hint: '空欄なら 運用資産×月利' },
-    { c: 'total', l: 'SUM（残り+貯金+NISA元金）', cls: 'bal strong total' },
-    { c: 'delta', l: '増減', cls: 'sum' },
-    { c: 'huBal', l: '胡 (711) 残高', ov: 'ov_hu', cls: 'bal' },
+  // ---- 默认分类与支付方式 ----
+  const DEFAULT_CATS = [
+    { id: 'fixed', name: '固定費', parent: null },
+    { id: 'rent', name: '家賃', parent: 'fixed' },
+    { id: 'water', name: '水道代', parent: 'fixed' },
+    { id: 'electric', name: '電気代', parent: 'fixed' },
+    { id: 'gas', name: 'ガス代', parent: 'fixed' },
+    { id: 'internet', name: 'インターネット', parent: 'fixed' },
+    { id: 'mobile', name: '携帯（楽天モバイル）', parent: 'fixed' },
+    { id: 'fit365', name: 'fit365', parent: 'fixed' },
+    { id: 'youtube', name: 'Youtube', parent: 'fixed' },
+    { id: 'amazon', name: 'Amazon会費', parent: 'fixed' },
+    { id: 'sub_other', name: 'サブスク（その他）', parent: 'fixed' },
+    { id: 'living', name: '生活費', parent: null },
+    { id: 'living_other', name: '生活費（未分類）', parent: 'living' },
+    { id: 'food', name: '食費', parent: 'living' },
+    { id: 'daily', name: '日用品', parent: 'living' },
+    { id: 'beauty', name: '美容費', parent: 'living' },
+    { id: 'carcat', name: '車', parent: null },
+    { id: 'car', name: '車関連', parent: 'carcat' },
+    { id: 'othercat', name: 'その他', parent: null },
+    { id: 'other', name: 'その他', parent: 'othercat' },
   ];
+  const DEFAULT_METHODS = [
+    { id: 'aeon', name: 'イオンVISA', kind: 'total', def: 'living_other', rows: [] },
+    { id: 'seven', name: 'セブンVISA', kind: 'total', def: 'living_other', rows: [] },
+    { id: 'master', name: 'Master_あお', kind: 'total', def: 'living_other', rows: [] },
+    { id: 'vpass', name: 'Vpass', kind: 'total', def: 'living_other', rows: [] },
+    { id: 'paypay', name: 'Paypay', kind: 'total', def: 'living_other', rows: [] },
+    { id: 'cash', name: '現金', kind: 'total', def: 'living_other', rows: [] },
+    { id: 'jcb', name: 'JCB_MIZUHO', kind: 'total', def: 'living_other', rows: [] },
+    { id: 'hu', name: '胡 (711)', kind: 'total', def: 'living_other', rows: [] },
+    { id: 'bank', name: '口座引落・その他', kind: 'items', def: 'living_other', rows: [] },
+  ];
+  const clone = (x) => JSON.parse(JSON.stringify(x));
 
   const n = (x) => (typeof x === 'number' && isFinite(x) ? x : 0);
   const has = (v, k) => v && typeof v[k] === 'number' && isFinite(v[k]);
 
-  // "2025-10" ⇄ 序号
   function ymAdd(ym, d) {
     const [y, m] = ym.split('-').map(Number);
     const t = y * 12 + (m - 1) + d;
     return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
   }
   function ymRange(a, b) { const r = []; for (let x = a; x <= b; x = ymAdd(x, 1)) r.push(x); return r; }
-  // 年度 (4月始まり)
   function fiscalYear(ym) { const [y, m] = ym.split('-').map(Number); return m >= 4 ? y : y - 1; }
 
-  function computeMonth(v, prev, settings) {
+  // ---- 分类树工具 ----
+  function catTree(cats) {
+    const tops = cats.filter((c) => !c.parent);
+    return tops.map((t) => ({ ...t, children: cats.filter((c) => c.parent === t.id) }));
+  }
+  // 可分配的分类 = 小分類 + 没有小分類的大分類
+  function leafCats(cats) {
+    return catTree(cats).flatMap((t) => (t.children.length ? t.children : [t]));
+  }
+  function catTop(cats, id) { const c = cats.find((x) => x.id === id); return c ? (c.parent || c.id) : null; }
+
+  function computeMonth(v, prev, s) {
     const g = (k) => n(v[k]);
+    const cats = s.cats, methods = s.methods;
+    const leaves = leafCats(cats);
+    const leafIds = new Set(leaves.map((c) => c.id));
+    const fallback = leaves[0] ? leaves[0].id : null;
     const r = {};
     r.prevRemain = prev.remain;
     r.base = g('age') + g('edu') + g('duty') + g('skill') + g('base_other');
     r.gross = r.base + g('overtime') + g('adjust_in') + g('bonus') + g('perf');
     r.takehome = r.gross - g('tax') - g('social') - g('union') + g('commute');
 
-    const aeonFixed = AEON_FIXED.reduce((s, k) => s + g(k), 0);
-    const sevenFixed = SEVEN_FIXED.reduce((s, k) => s + g(k), 0);
-    r.aeonLiving = g('aeon_total') - aeonFixed - g('aeon_car');
-    r.sevenLiving = g('seven_total') - sevenFixed;
-    r.fixedCard = aeonFixed + sevenFixed;
-    r.fixed = g('rent') + g('water') + g('bank_sub') + r.fixedCard;
-    r.living = g('master') + r.aeonLiving + r.sevenLiving + g('vpass') + g('paypay') + g('cash') + g('living_adjust') + g('jcb') + g('hu');
-    r.carTotal = g('car') + g('aeon_car');
-    r.spend = r.fixed + r.living + r.carTotal + g('other');
+    // 支付方式 → 分类
+    const catSum = {}; const byCat = {};
+    leaves.forEach((c) => { catSum[c.id] = 0; byCat[c.id] = {}; });
+    const add = (cid, mid, amt) => {
+      if (!amt) return;
+      if (!leafIds.has(cid)) {
+        // 大分類（之后加了小分類）→ 第一个小分類；不存在的分类 → 第一个可用分类
+        const child = cats.find((c) => c.parent === cid);
+        cid = child ? child.id : fallback;
+      }
+      if (cid == null) return;
+      catSum[cid] += amt; byCat[cid][mid] = (byCat[cid][mid] || 0) + amt;
+    };
+    let spend = 0;
+    const prefixLen = (mid) => `a:${mid}:`.length;
+    for (const m of methods) {
+      let alloc = 0;
+      for (const k in v) {
+        if (k.startsWith(`a:${m.id}:`) && has(v, k)) { const cid = k.slice(prefixLen(m.id)); alloc += v[k]; add(cid, m.id, v[k]); }
+      }
+      const total = m.kind === 'total' && has(v, `t:${m.id}`) ? v[`t:${m.id}`] : alloc;
+      const rem = total - alloc;
+      if (rem) add(m.def, m.id, rem);
+      r[`m:${m.id}`] = total; r[`rem:${m.id}`] = m.kind === 'total' ? rem : 0;
+      spend += total;
+    }
+    leaves.forEach((c) => { r[`c:${c.id}`] = catSum[c.id]; });
+    catTree(cats).forEach((t) => { r[`c:${t.id}`] = t.children.length ? t.children.reduce((a, c) => a + catSum[c.id], 0) : catSum[t.id]; });
+    r.byCat = byCat;
+    r.spend = spend;
     r.saving = g('mizuho') + g('nisa_t') + g('nisa_g');
 
-    r.remain = has(v, 'ov_remain') ? v.ov_remain
-      : prev.remain + r.takehome - r.spend - r.saving;
-
+    r.remain = has(v, 'ov_remain') ? v.ov_remain : prev.remain + r.takehome - r.spend - r.saving;
     r.mizuhoBal = has(v, 'ov_mizuho') ? v.ov_mizuho : prev.mizuhoBal + g('mizuho') + g('mizuho_in');
 
-    r.nisaAdj = -(g('jcb') + g('hu'));
+    // JCB / 胡 的立替回收 → NISA（与 Excel 相同）
+    r.nisaAdj = -(n(r['m:jcb']) + n(r['m:hu']));
     const adj = has(v, 'nisa_adj') ? v.nisa_adj : r.nisaAdj;
-    r.nisaAdjUsed = adj;
     const contrib = g('nisa_t') + g('nisa_g') + adj;
     r.nisaP = has(v, 'ov_nisaP') ? v.ov_nisaP : prev.nisaP + contrib;
     r.nisaV = has(v, 'ov_nisaV') ? v.ov_nisaV : prev.nisaV + prev.profit + contrib;
-    r.profitCalc = r.nisaV * n(settings.monthlyReturn);
+    r.profitCalc = r.nisaV * n(s.monthlyReturn);
     r.profit = has(v, 'profit') ? v.profit : r.profitCalc;
 
-    r.huBal = has(v, 'ov_hu') ? v.ov_hu : prev.huBal + g('hu');
+    r.huBal = has(v, 'ov_hu') ? v.ov_hu : prev.huBal + n(r['m:hu']);
     r.total = r.remain + r.mizuhoBal + r.nisaP;
     r.totalValue = r.remain + r.mizuhoBal + r.nisaV;
     r.delta = r.total - prev.total;
     return r;
   }
 
-  // data: { settings, months: { ym: {status, v, notes, plan} } }
   function computeAll(data) {
     const s = data.settings || {};
     const keys = Object.keys(data.months || {}).sort();
     const out = {};
     if (!keys.length) return { months: [], res: out };
     const months = ymRange(keys[0], keys[keys.length - 1]);
-    let prev = {
-      remain: n(s.startRemain), mizuhoBal: n(s.startMizuho), nisaP: n(s.startNisaP),
-      nisaV: n(s.startNisaV), profit: 0, huBal: n(s.startHu),
-    };
+    let prev = { remain: n(s.startRemain), mizuhoBal: n(s.startMizuho), nisaP: n(s.startNisaP), nisaV: n(s.startNisaV), profit: 0, huBal: n(s.startHu) };
     prev.total = prev.remain + prev.mizuhoBal + prev.nisaP;
     for (const ym of months) {
       const m = data.months[ym] || { v: {} };
@@ -152,7 +162,101 @@
     return { months, res: out };
   }
 
-  const api = { INPUTS, LAYOUT, OVERRIDES, computeAll, computeMonth, ymAdd, ymRange, fiscalYear };
+  // ---- 表格布局（由设置动态生成）----
+  function buildLayout(s) {
+    const L = [];
+    L.push({ c: 'prevRemain', l: '先月残り', cls: 'bal' });
+    L.push({ h: '収入（ゆうちょ）' });
+    L.push({ c: 'takehome', l: 'IBS 手取り', cls: 'sum strong' });
+    L.push({ c: 'gross', l: '収入（総支給）', cls: 'sum', lvl: 1 });
+    L.push({ c: 'base', l: '基本給', cls: 'sum', lvl: 2 });
+    ['age', 'edu', 'duty', 'skill', 'base_other'].forEach((i) => L.push({ i, lvl: 3 }));
+    ['overtime', 'adjust_in', 'bonus', 'perf'].forEach((i) => L.push({ i, lvl: 2 }));
+    ['tax', 'social', 'union'].forEach((i) => L.push({ i, lvl: 1, neg: true }));
+    L.push({ i: 'commute', lvl: 1 });
+
+    L.push({ h: '支出（分類別・自動集計）' });
+    L.push({ c: 'spend', l: '支出合計', cls: 'sum strong total' });
+    catTree(s.cats).forEach((t) => {
+      L.push({ c: `c:${t.id}`, l: t.name, cls: 'sum strong', cat: t.id });
+      t.children.forEach((c) => L.push({ c: `c:${c.id}`, l: c.name, cls: 'sum', lvl: 1, cat: c.id }));
+    });
+
+    L.push({ h: '支払方法別（入力）' });
+    const cname = (id) => (s.cats.find((c) => c.id === id) || {}).name || '?';
+    s.methods.forEach((m) => {
+      if (m.kind === 'total') L.push({ i: `t:${m.id}`, l: `${m.name}（合計・請求額）`, cls: 'card strong', method: m.id });
+      else L.push({ c: `m:${m.id}`, l: `${m.name}（合計）`, cls: 'card strong sum', method: m.id });
+      (m.rows || []).forEach((cid) => L.push({ i: `a:${m.id}:${cid}`, l: `→ ${cname(cid)}`, lvl: 1, method: m.id, cat: cid }));
+      if (m.kind === 'total') L.push({ c: `rem:${m.id}`, l: `→ ${cname(m.def)}（残り自動）`, lvl: 1, cls: 'rem' });
+      L.push({ addRow: m.id });
+    });
+
+    L.push({ h: '貯蓄・投資' });
+    ['mizuho_in', 'mizuho', 'nisa_t', 'nisa_g'].forEach((i) => L.push({ i }));
+    L.push({ i: 'nisa_adj', auto: 'nisaAdj', hint: '空欄なら −(JCB+胡)' });
+    L.push({ h: '残高' });
+    L.push({ c: 'remain', l: '今月残り', ov: 'ov_remain', cls: 'bal strong' });
+    L.push({ c: 'mizuhoBal', l: 'Mizuho貯金', ov: 'ov_mizuho', cls: 'bal' });
+    L.push({ c: 'nisaP', l: 'NISA元金', ov: 'ov_nisaP', cls: 'bal' });
+    L.push({ c: 'nisaV', l: 'NISA運用資産', ov: 'ov_nisaV', cls: 'bal' });
+    L.push({ i: 'profit', auto: 'profitCalc', hint: '空欄なら 運用資産×月利' });
+    L.push({ c: 'total', l: 'SUM（残り+貯金+NISA元金）', cls: 'bal strong total' });
+    L.push({ c: 'delta', l: '増減', cls: 'sum' });
+    L.push({ c: 'huBal', l: '胡 (711) 残高', ov: 'ov_hu', cls: 'bal' });
+    L.forEach((row) => { if (row.i && !row.l) row.l = INPUTS[row.i]; });
+    return L;
+  }
+
+  // ---- v1 → v2 迁移（保持所有合计不变）----
+  const V1_MAP = {
+    aeon_total: 't:aeon', seven_total: 't:seven', master: 't:master', vpass: 't:vpass', paypay: 't:paypay',
+    cash: 't:cash', jcb: 't:jcb', hu: 't:hu',
+    aeon_mobile: 'a:aeon:mobile', aeon_youtube: 'a:aeon:youtube', aeon_electric: 'a:aeon:electric', aeon_gas: 'a:aeon:gas',
+    aeon_internet: 'a:aeon:internet', aeon_fit365: 'a:aeon:fit365', aeon_amazon: 'a:aeon:amazon', aeon_sub: 'a:aeon:sub_other', aeon_car: 'a:aeon:car',
+    seven_internet: 'a:seven:internet', seven_electric: 'a:seven:electric', seven_gas: 'a:seven:gas',
+    rent: 'a:bank:rent', water: 'a:bank:water', bank_sub: 'a:bank:sub_other', living_adjust: 'a:bank:living_other',
+    car: 'a:bank:car', other: 'a:bank:other',
+  };
+  function migrateValues(v) {
+    const out = {};
+    for (const k in v) out[V1_MAP[k] || k] = v[k];
+    // 有明细却没填合计的卡：v1 视合计为 0 → 明确写 0 以保持合计不变
+    ['aeon', 'seven'].forEach((mid) => {
+      if (!(`t:${mid}` in out) && Object.keys(out).some((k) => k.startsWith(`a:${mid}:`))) out[`t:${mid}`] = 0;
+    });
+    return out;
+  }
+  function migrate(d) {
+    if (d.version >= 2) return d;
+    d.settings = d.settings || {};
+    d.settings.cats = clone(DEFAULT_CATS);
+    d.settings.methods = clone(DEFAULT_METHODS);
+    const used = {};
+    for (const ym in d.months || {}) {
+      const m = d.months[ym];
+      m.v = migrateValues(m.v || {});
+      if (m.plan) m.plan = migrateValues(m.plan);
+      const notes = {};
+      for (const k in m.notes || {}) notes[V1_MAP[k] || k] = m.notes[k];
+      m.notes = notes;
+      for (const k in m.v) if (k.startsWith('a:')) used[k] = true;
+    }
+    // 各支付方式显示用过的分类行（按分类顺序）
+    const order = d.settings.cats.map((c) => c.id);
+    d.settings.methods.forEach((m) => {
+      m.rows = order.filter((cid) => used[`a:${m.id}:${cid}`]);
+    });
+    d.version = 2;
+    return d;
+  }
+  function defaultSettings() {
+    return { startRemain: 0, startMizuho: 0, startNisaP: 0, startNisaV: 0, startHu: 0, monthlyReturn: 0.015,
+      targets: { remain: 1000000, mizuho: 1000000, nisaV: 2800000 }, cats: clone(DEFAULT_CATS), methods: clone(DEFAULT_METHODS) };
+  }
+
+  const api = { INPUTS, OVERRIDES, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop,
+    migrate, defaultSettings, ymAdd, ymRange, fiscalYear };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

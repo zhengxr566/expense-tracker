@@ -15,20 +15,17 @@
   const view = { tab: 'dash', fy: null };
 
   function defaults() {
-    return {
-      app: 'expense-tracker', version: 1,
-      settings: { startRemain: 0, startMizuho: 0, startNisaP: 0, startNisaV: 0, startHu: 0, monthlyReturn: 0.015,
-        targets: { remain: 1000000, mizuho: 1000000, nisaV: 2800000 } },
-      months: {},
-    };
+    return { app: 'expense-tracker', version: 2, settings: E.defaultSettings(), months: {} };
   }
   function load() {
     try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.months) return normalize(d); } catch (e) { /* ignore */ }
     return defaults();
   }
   function normalize(d) {
+    E.migrate(d);   // v1（Excel 行结构）→ v2（支付方式 × 分类）
     const base = defaults();
     d.settings = { ...base.settings, ...(d.settings || {}), targets: { ...base.settings.targets, ...((d.settings || {}).targets || {}) } };
+    d.settings.methods.forEach((m) => { m.rows = m.rows || []; });
     for (const ym in d.months) {
       const m = d.months[ym];
       m.v = m.v || {}; m.notes = m.notes || {};
@@ -152,6 +149,8 @@
           <div class="chart-legend"><span><i class="sw box" style="background:var(--series-1)"></i>IBS 手取り</span><span><i class="sw box" style="background:var(--series-2)"></i>支出合計</span><span><i class="sw box" style="background:repeating-linear-gradient(45deg,var(--text-3) 0 2px,transparent 2px 5px)"></i>预测</span></div>
           <div id="chFlow"></div></div>
       </div>
+      <div class="card" style="margin-top:16px"><h3>${E.fiscalYear(cur)}年度 支出分类（实色=实绩，斜纹=预测）</h3>
+        <div class="catbars">${catBars(E.fiscalYear(cur))}</div></div>
       <div class="card" style="margin-top:16px"><h3>年度汇总（4月〜3月）</h3>
         <table class="list"><thead><tr><th>年度</th><th>区分</th><th class="num">手取り合計</th><th class="num">支出合計</th><th class="num">貯蓄・投資</th><th class="num">年度末 SUM</th><th class="num">年度末 NISA運用資産</th></tr></thead>
         <tbody>${fyRows}</tbody></table>
@@ -175,6 +174,22 @@
     });
   }
 
+  function catBars(fy) {
+    const ms = E.ymRange(`${fy}-04`, `${fy + 1}-03`).filter((ym) => calc.res[ym]);
+    const sum = (key, fc) => ms.filter((ym) => isFc(ym) === fc).reduce((a, ym) => a + (calc.res[ym][key] || 0), 0);
+    const tree = E.catTree(data.settings.cats);
+    const rows = [];
+    tree.forEach((t) => {
+      rows.push({ name: t.name, a: sum(`c:${t.id}`, false), f: sum(`c:${t.id}`, true), top: true });
+      if (t.children.length > 1) t.children.forEach((c) => rows.push({ name: c.name, a: sum(`c:${c.id}`, false), f: sum(`c:${c.id}`, true) }));
+    });
+    const max = Math.max(1, ...rows.map((r) => Math.max(0, r.a) + Math.max(0, r.f)));
+    return rows.filter((r) => r.top || r.a || r.f).map((r) => `<div class="cb ${r.top ? 'top' : ''}" title="实绩 ${yen(r.a)} / 预测 ${yen(r.f)}">
+      <span class="${r.top ? '' : 'lvl1'}" style="${r.top ? '' : 'padding-left:14px'}">${esc(r.name)}</span>
+      <span class="track">${r.a > 0 ? `<i class="a" style="width:${(r.a / max) * 100}%"></i>` : ''}${r.f > 0 ? `<i class="f" style="width:${(r.f / max) * 100}%"></i>` : ''}</span>
+      <span class="num">${plain(r.a + r.f)}</span></div>`).join('');
+  }
+
   // ---------------------------------------------------------------- month table
   function renderTable(app) {
     const months = monthsList();
@@ -183,6 +198,7 @@
     const fy = view.fy;
     const cols = E.ymRange(`${fy}-04`, `${fy + 1}-03`);
     const res = calc.res;
+    const layout = E.buildLayout(data.settings);
 
     const head = cols.map((ym) => {
       const m = data.months[ym];
@@ -192,9 +208,28 @@
     }).join('');
 
     const sumable = (row) => !(row.cls || '').includes('bal') && !row.ov && row.i !== 'profit' && !(row.i || '').startsWith('ov_');
-    const body = E.LAYOUT.map((row) => {
+    const S = data.settings;
+    const catName = (id) => (S.cats.find((c) => c.id === id) || {}).name || id;
+    const methodName = (id) => (S.methods.find((m) => m.id === id) || {}).name || id;
+    // 分类单元格提示：来自哪些支付方式
+    const catTip = (r, catId) => {
+      const t = S.cats.find((c) => c.id === catId);
+      const ids = t && !t.parent ? (S.cats.filter((c) => c.parent === catId).map((c) => c.id)) : [catId];
+      const agg = {};
+      (ids.length ? ids : [catId]).forEach((cid) => Object.entries(r.byCat[cid] || {}).forEach(([mid, v]) => { agg[mid] = (agg[mid] || 0) + v; }));
+      return Object.entries(agg).map(([mid, v]) => `${methodName(mid)} ${plain(v)}`).join(' / ');
+    };
+    const body = layout.map((row) => {
       if (row.h) return `<tr class="h"><td class="lab">${row.h}</td>${cols.map(() => '<td></td>').join('')}<td class="yr"></td></tr>`;
-      const label = row.l || E.INPUTS[row.i];
+      if (row.addRow) {
+        const m = S.methods.find((x) => x.id === row.addRow);
+        const opts = E.leafCats(S.cats).filter((c) => !m.rows.includes(c.id));
+        return `<tr class="add"><td class="lab lvl1"><select class="addSel" data-m="${m.id}"><option value="">＋ 添加分类明细…</option>${
+          E.catTree(S.cats).map((t) => { const leaves = (t.children.length ? t.children : [t]).filter((c) => opts.includes(c));
+            return leaves.length ? `<optgroup label="${esc(t.name)}">${leaves.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>` : ''; }).join('')
+        }</select></td>${cols.map(() => '<td></td>').join('')}<td class="yr"></td></tr>`;
+      }
+      const label = row.l;
       const cls = `${row.cls || ''}`;
       let yr = 0;
       const cells = cols.map((ym) => {
@@ -212,6 +247,7 @@
           attrs = `data-ym="${ym}" data-k="${row.i}"`;
         } else {
           val = r[row.c];
+          if (row.cat && row.c) { const tip = catTip(r, row.cat); if (tip) note = tip; }
           if (row.ov) {
             kls += ' ovable';
             attrs = `data-ym="${ym}" data-k="${row.ov}" data-calc="${row.c}"`;
@@ -219,7 +255,7 @@
             note = m.notes[row.ov];
           } else kls += ' calc';
         }
-        if (note) kls += ' has-note';
+        if (note && !(row.cat && row.c)) kls += ' has-note';
         if (val < 0) kls += ' neg';
         if (!val) kls += ' zero';
         yr += val;
@@ -228,7 +264,12 @@
       }).join('');
       const yrCell = sumable(row) ? `<td class="num yr">${plain(yr)}</td>` : '<td class="yr"></td>';
       const lvl = row.lvl ? `lvl${Math.min(row.lvl, 3)}` : '';
-      return `<tr class="${cls}"><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''}" title="${esc(label)}">${esc(label)}</td>${cells}${yrCell}</tr>`;
+      // 支付方式下的分类行：全年度都没有值时可删除
+      let del = '';
+      if (row.i && row.i.startsWith('a:') && !monthsList().some((ym) => typeof (data.months[ym] || { v: {} }).v[row.i] === 'number')) {
+        del = ` <button class="x" data-del="${row.i}" title="删除此行">×</button>`;
+      }
+      return `<tr class="${cls}"><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''}" title="${esc(label)}">${esc(label)}${del}</td>${cells}${yrCell}</tr>`;
     }).join('');
 
     app.innerHTML = `
@@ -252,6 +293,20 @@
     $('#addFc').onclick = extendForecast;
     app.querySelectorAll('th.colhead[data-ym]').forEach((th) => th.addEventListener('click', () => toggleStatus(th.dataset.ym)));
     app.querySelectorAll('td.v[data-k]').forEach((td) => td.addEventListener('click', () => openEditor(td)));
+    app.querySelectorAll('select.addSel').forEach((sel) => sel.addEventListener('change', () => {
+      if (!sel.value) return;
+      const m = data.settings.methods.find((x) => x.id === sel.dataset.m);
+      const order = data.settings.cats.map((c) => c.id);
+      m.rows = [...m.rows, sel.value].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      save(`已添加：${m.name} → ${catName(sel.value)}`);
+    }));
+    app.querySelectorAll('button.x[data-del]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const [, mid, cid] = b.dataset.del.split(':');
+      const m = data.settings.methods.find((x) => x.id === mid);
+      m.rows = m.rows.filter((x) => x !== cid);
+      save();
+    }));
   }
 
   function toggleStatus(ym) {
@@ -288,8 +343,8 @@
     const ym = td.dataset.ym, k = td.dataset.k, calcKey = td.dataset.calc;
     const m = data.months[ym];
     const isOv = k.startsWith('ov_');
-    const row = E.LAYOUT.find((r) => r.i === k || r.ov === k) || {};
-    const label = isOv ? row.l : E.INPUTS[k];
+    const row = E.buildLayout(data.settings).find((r) => r.i === k || r.ov === k) || {};
+    const label = row.l || E.INPUTS[k] || k;
     const cur = typeof m.v[k] === 'number' ? m.v[k] : '';
     const later = monthsList().filter((x) => x > ym && isFc(x));
     const p = $('#pop');
@@ -344,17 +399,17 @@
   // ---------------------------------------------------------------- plan vs actual
   function renderPlan(app) {
     const ms = monthsList().filter((ym) => !isFc(ym) && data.months[ym].plan);
-    const keys = [['takehome', 'IBS 手取り', 1], ['fixed', '固定費', -1], ['living', '生活費', -1], ['carTotal', '車', -1], ['other', 'その他', -1], ['saving', '貯蓄・投資', 0], ['remain', '今月残り（月末）', 1]];
+    const keys = [['takehome', 'IBS 手取り', 1], ...E.catTree(data.settings.cats).map((t) => [`c:${t.id}`, t.name, -1]), ['spend', '支出合計', -1], ['saving', '貯蓄・投資', 0], ['remain', '今月残り（月末）', 1]];
     let html = `<h2>预实对比</h2><p class="muted">月份从「预测」转为「实绩」时，系统会把当时的预测值保存为「计划」。这里对比计划与实际录入值。差额：<span class="up">绿色</span> = 对资金有利，<span class="down">红色</span> = 不利。</p>`;
     if (!ms.length) {
       html += `<div class="card empty"><p>还没有带计划值的实绩月。<br>在「月度表」里点击某个<b>预测</b>月的表头把它转为实绩（或在月份到来时点击顶部提示），再录入实际金额即可在此对比。</p></div>`;
       app.innerHTML = html; return;
     }
     const rows = ms.slice().reverse().map((ym) => {
-      const a = calc.res[ym], p = a.planRes, m = data.months[ym];
+      const a = calc.res[ym], p = a.planRes;
       const cells = keys.map(([k, , sign]) => {
-        const av = k === 'other' ? n0(m.v.other) : a[k];
-        const pv = k === 'other' ? n0(m.plan.other) : p[k];
+        const av = n0(a[k]);
+        const pv = n0(p[k]);
         const d = av - pv;
         const good = sign === 0 ? null : d * sign >= 0;
         return `<td class="num">${plain(pv)}</td><td class="num">${plain(av)}</td><td class="num ${d === 0 || good === null ? 'muted' : good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${plain(d)}</td>`;
@@ -394,6 +449,7 @@
           </ol>
         </div>
         <div class="card" id="syncCard"></div>
+        <div class="card" id="catCard" style="grid-column:1/-1"></div>
         <div class="card"><h2>设置</h2>
           <div class="form-grid">
             ${field('sRet', 'NISA 预期月利率（%）', (s.monthlyReturn * 100).toFixed(2), 0.01)}
@@ -410,6 +466,7 @@
         </div>
       </div>`;
     renderSyncCard();
+    catDraft = null; renderCatCard();
     $('#dExport').onclick = exportJson;
     $('#dImport').onclick = () => $('#fileIn').click();
     $('#dCsv').onclick = exportCsv;
@@ -426,6 +483,119 @@
     };
   }
 
+  // ---------------------------------------------------------------- 分类与支付方式的编辑
+  let catDraft = null;
+  const newId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  // 返回有金额的 key（每个月份记一次，用于计数）
+  function usedKeys() {
+    const used = [];
+    for (const ym in data.months) {
+      const m = data.months[ym];
+      const ks = new Set();
+      [m.v, m.plan || {}].forEach((v) => Object.keys(v).forEach((k) => { if (typeof v[k] === 'number' && v[k] !== 0) ks.add(k); }));
+      ks.forEach((k) => used.push(k));
+    }
+    return used;
+  }
+  function renderCatCard() {
+    const card = $('#catCard'); if (!card) return;
+    if (!catDraft) catDraft = JSON.parse(JSON.stringify({ cats: data.settings.cats, methods: data.settings.methods }));
+    const D = catDraft;
+    const tree = E.catTree(D.cats);
+    const leaves = E.leafCats(D.cats);
+    const catOpts = (sel) => tree.map((t) => { const ls = t.children.length ? t.children : [t];
+      return `<optgroup label="${esc(t.name)}">${ls.map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`; }).join('');
+    card.innerHTML = `<h2>支出分类与支付方式</h2>
+      <p class="muted small" style="line-height:1.6">支出按<b>分类</b>（大分類 › 小分類）自动汇总；每个<b>支付方式</b>（クレジットカード、Paypay、現金…）的金额可以在「月度表」里分配到分类。
+      「合计输入」型（卡）：填写請求額，没分配的余额自动归入默认分类。「明细合计」型：合计 = 各分类金额之和。</p>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))">
+        <div><h3>支出分类</h3><div class="cat-ed">
+          ${tree.map((t) => `<div class="cat-top">
+            <div class="row"><input data-cat="${t.id}" value="${esc(t.name)}" class="in strong">
+              <button class="btn small" data-addchild="${t.id}">＋ 小分類</button><button class="btn small danger" data-delcat="${t.id}">×</button></div>
+            ${t.children.map((c) => `<div class="row cat-child"><span class="muted">└</span><input data-cat="${c.id}" value="${esc(c.name)}" class="in">
+              <button class="btn small danger" data-delcat="${c.id}">×</button></div>`).join('')}
+          </div>`).join('')}
+          <button class="btn small" id="addTop">＋ 大分類</button></div></div>
+        <div><h3>支付方式</h3>
+          <table class="list"><thead><tr><th>名称</th><th>类型</th><th>余额归入</th><th></th></tr></thead><tbody>
+          ${D.methods.map((m) => `<tr>
+            <td><input data-mname="${m.id}" value="${esc(m.name)}" class="in"></td>
+            <td><select data-mkind="${m.id}" class="in"><option value="total" ${m.kind === 'total' ? 'selected' : ''}>合计输入（卡等）</option><option value="items" ${m.kind === 'items' ? 'selected' : ''}>明细合计</option></select></td>
+            <td><select data-mdef="${m.id}" class="in" ${m.kind === 'items' ? 'disabled' : ''}>${catOpts(m.def)}</select></td>
+            <td><button class="btn small danger" data-delm="${m.id}">×</button></td></tr>`).join('')}
+          </tbody></table>
+          <button class="btn small" id="addM" style="margin-top:8px">＋ 支付方式</button></div>
+      </div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" id="catSave">保存分类与支付方式</button><button class="btn" id="catReset">撤销修改</button>
+        <span class="small muted">id 不变，改名不影响已有数据。</span></div>`;
+
+    // 输入框 → 草稿
+    card.querySelectorAll('input[data-cat]').forEach((i) => i.oninput = () => { D.cats.find((c) => c.id === i.dataset.cat).name = i.value; });
+    card.querySelectorAll('input[data-mname]').forEach((i) => i.oninput = () => { D.methods.find((m) => m.id === i.dataset.mname).name = i.value; });
+    card.querySelectorAll('select[data-mkind]').forEach((i) => i.onchange = () => { D.methods.find((m) => m.id === i.dataset.mkind).kind = i.value; renderCatCard(); });
+    card.querySelectorAll('select[data-mdef]').forEach((i) => i.onchange = () => { D.methods.find((m) => m.id === i.dataset.mdef).def = i.value; });
+    $('#addTop').onclick = () => { D.cats.push({ id: newId(), name: '新分類', parent: null }); renderCatCard(); };
+    card.querySelectorAll('[data-addchild]').forEach((b) => b.onclick = () => {
+      const pid = b.dataset.addchild;
+      const isLeafNow = !D.cats.some((c) => c.parent === pid);
+      const id = newId();
+      // 原来直接分配到大分類的金额 → 新的第一个小分類（改为写入新 id）
+      if (isLeafNow) {
+        const used = usedKeys();
+        if (used.some((k) => k.startsWith('a:') && k.endsWith(':' + pid))) {
+          if (!confirm('该大分類已经有金额。添加小分類后，这些金额会归入这个新的小分類。继续？')) return;
+          D.renameCat = { ...(D.renameCat || {}), [pid]: id };
+        }
+      }
+      const idx = D.cats.map((c) => c.id === pid || c.parent === pid).lastIndexOf(true);
+      D.cats.splice(idx + 1, 0, { id, name: '新しい小分類', parent: pid });
+      renderCatCard();
+    });
+    card.querySelectorAll('[data-delcat]').forEach((b) => b.onclick = () => {
+      const id = b.dataset.delcat;
+      const ids = [id, ...D.cats.filter((c) => c.parent === id).map((c) => c.id)];
+      const used = usedKeys();
+      const n = used.filter((k) => ids.some((cid) => k.startsWith('a:') && k.endsWith(':' + cid))).length;
+      if (n) { alert(`该分类（或其小分類）在 ${n} 个月份中有金额，不能删除。可以改名，或先在月度表中把金额改到其他分类。`); return; }
+      const users = D.methods.filter((m) => ids.includes(m.def)).map((m) => m.name);
+      if (users.length) { alert(`以下支付方式的「余额归入」是该分类，请先修改：${users.join('、')}`); return; }
+      D.cats = D.cats.filter((c) => !ids.includes(c.id));
+      D.methods.forEach((m) => { m.rows = m.rows.filter((r) => !ids.includes(r)); });
+      renderCatCard();
+    });
+    $('#addM').onclick = () => { D.methods.push({ id: newId(), name: '新しい支払方法', kind: 'total', def: (leaves[0] || {}).id, rows: [] }); renderCatCard(); };
+    card.querySelectorAll('[data-delm]').forEach((b) => b.onclick = () => {
+      const id = b.dataset.delm;
+      const used = usedKeys();
+      const n = used.filter((k) => k === 't:' + id || k.startsWith(`a:${id}:`)).length;
+      if (n) { alert(`该支付方式在 ${n} 个月份中有金额，不能删除（可以改名）。`); return; }
+      D.methods = D.methods.filter((m) => m.id !== id); renderCatCard();
+    });
+    $('#catReset').onclick = () => { catDraft = null; renderCatCard(); };
+    $('#catSave').onclick = () => {
+      if (D.cats.some((c) => !c.name.trim()) || D.methods.some((m) => !m.name.trim())) { alert('名称不能为空'); return; }
+      const lf = new Set(E.leafCats(D.cats).map((c) => c.id));
+      D.methods.forEach((m) => { if (!lf.has(m.def)) m.def = [...lf][0]; m.rows = m.rows.filter((r) => lf.has(r) || (D.renameCat || {})[r]); });
+      // 大分類 → 新小分類：改写已有金额的 key
+      const ren = D.renameCat || {};
+      if (Object.keys(ren).length) {
+        for (const ym in data.months) {
+          const m = data.months[ym];
+          [m.v, m.plan, m.notes].forEach((v) => { if (!v) return; for (const k of Object.keys(v)) {
+            const parts = k.split(':');
+            if (parts[0] === 'a' && ren[parts[2]]) { v[`a:${parts[1]}:${ren[parts[2]]}`] = v[k]; delete v[k]; }
+          } });
+        }
+        D.methods.forEach((m) => { m.rows = m.rows.map((r) => ren[r] || r); if (ren[m.def]) m.def = ren[m.def]; });
+      }
+      delete D.renameCat;
+      data.settings.cats = D.cats; data.settings.methods = D.methods;
+      catDraft = null;
+      save('分类与支付方式已保存');
+    };
+  }
+
   function download(name, text, type) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -435,9 +605,10 @@
   function exportCsv() {
     const months = monthsList();
     const lines = [['项目', ...months].join(','), ['区分', ...months.map((ym) => (isFc(ym) ? '预测' : '实绩'))].join(',')];
-    E.LAYOUT.forEach((row) => {
+    E.buildLayout(data.settings).forEach((row) => {
+      if (row.addRow) return;
       if (row.h) { lines.push(`【${row.h}】`); return; }
-      const label = (row.l || E.INPUTS[row.i]).replace(/,/g, ' ');
+      const label = row.l.replace(/,/g, ' ');
       lines.push([label, ...months.map((ym) => {
         const m = data.months[ym], r = calc.res[ym];
         if (row.i) return typeof m.v[row.i] === 'number' ? m.v[row.i] : row.auto ? Math.round(r[row.auto]) : '';
@@ -459,8 +630,7 @@
 
   // ---------------------------------------------------------------- demo (虚构数字)
   function demo() {
-    const d = defaults();
-    d.settings.startRemain = 300000; d.settings.monthlyReturn = 0.005;
+    const d = { app: 'expense-tracker', version: 1, settings: { startRemain: 300000, monthlyReturn: 0.005 }, months: {} };
     const start = E.ymAdd(thisYm, -8);
     E.ymRange(start, E.ymAdd(thisYm, 24)).forEach((ym, i) => {
       const fc = ym > thisYm, mo = +ym.slice(5);
@@ -474,6 +644,10 @@
       } };
     });
     d.months[E.ymAdd(thisYm, -2)].notes.master = '演示：旅行';
+    normalize(d);
+    for (const ym in d.months) Object.assign(d.months[ym].v, { 'a:aeon:food': 18000, 'a:aeon:beauty': 6000, 'a:paypay:daily': 4000 });
+    d.settings.methods.find((m) => m.id === 'aeon').rows.push('food', 'beauty');
+    d.settings.methods.find((m) => m.id === 'paypay').rows.push('daily');
     return d;
   }
 

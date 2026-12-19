@@ -104,6 +104,12 @@
     while (n.children.length) n = n.children[0];
     return n.id;
   }
+  // 支出项目（只出现在支付方式下，有自己的名称，金额计入它的分类）
+  function itemMap(s) { return Object.fromEntries(((s && s.items) || []).map((i) => [i.id, i])); }
+  // 行 id（项目或分类）→ 显示名称
+  function refName(s, id) { const it = itemMap(s)[id]; if (it) return it.name; const c = (s.cats || []).find((x) => x.id === id); return c ? c.name : id; }
+  // 行 id → 归入的分类 id
+  function refCat(s, id) { const it = itemMap(s)[id]; return it ? it.cat : id; }
   // 从顶级到自身的祖先链（含自身）
   function catPath(cats, id) {
     const by = Object.fromEntries(cats.map((c) => [c.id, c]));
@@ -120,6 +126,7 @@
     const leaves = leafCats(cats);
     const leafIds = new Set(leaves.map((c) => c.id));
     const fallback = leaves[0] ? leaves[0].id : null;
+    const items = itemMap(s);
     const r = {};
     r.prevRemain = prev.remain;
     r.base = g('age') + g('edu') + g('duty') + g('skill') + g('base_other');
@@ -131,6 +138,7 @@
     leaves.forEach((c) => { catSum[c.id] = 0; byCat[c.id] = {}; });
     const add = (cid, mid, amt) => {
       if (!amt) return;
+      if (items[cid]) cid = items[cid].cat;   // 支出项目 → 它归入的分类
       if (!leafIds.has(cid)) {
         // 有下级的分类（之后加了下级）→ 第一个最下级分类；不存在的分类 → 第一个可用分类
         cid = firstLeaf(cats, cid) || fallback;
@@ -218,7 +226,10 @@
     s.methods.forEach((m) => {
       if (m.kind === 'total') L.push({ i: `t:${m.id}`, l: `${m.name}（合計・請求額）`, cls: 'card strong', method: m.id });
       else L.push({ c: `m:${m.id}`, l: `${m.name}（合計）`, cls: 'card strong sum', method: m.id });
-      (m.rows || []).forEach((cid) => L.push({ i: `a:${m.id}:${cid}`, l: `→ ${cname(cid)}`, lvl: 1, method: m.id, cat: cid }));
+      const items = itemMap(s);
+      // 支付方式下的行：支出项目（自己的名称 + 归入分类）或直接是分类
+      (m.rows || []).forEach((x) => { const it = items[x];
+        L.push({ i: `a:${m.id}:${x}`, l: `→ ${it ? it.name : cname(x)}`, lvl: 1, method: m.id, cat: it ? it.cat : x, rid: x, item: it ? x : null }); });
       if (m.kind === 'total') L.push({ c: `rem:${m.id}`, l: `→ ${cname(m.def)}（残り自動）`, lvl: 1, cls: 'rem', method: m.id, cat: m.def, remOf: m.id });
       L.push({ addRow: m.id, lvl: 1 });
     });
@@ -294,7 +305,7 @@
       targets: { remain: 1000000, mizuho: 1000000, nisaV: 2800000 }, cats: clone(DEFAULT_CATS), methods: clone(DEFAULT_METHODS) };
   }
 
-  const api = { INPUTS, OVERRIDES, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop, catFlat, catNode, catDesc, firstLeaf, catPath,
+  const api = { INPUTS, OVERRIDES, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop, catFlat, catNode, catDesc, firstLeaf, catPath, itemMap, refName, refCat,
     migrate, defaultSettings, ymAdd, ymRange, fiscalYear };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

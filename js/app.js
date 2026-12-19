@@ -169,17 +169,17 @@
     app.innerHTML = `
       ${pageHead('概览', `最新实绩月：${ymLabel(cur)}`, '<button class="btn" data-go="table">打开月度表 →</button>')}
       <div class="grid kpis">
-        ${kpi('SUM（残り＋貯金＋NISA元金）', r.total, null, pr ? r.total - pr.total : null)}
-        ${kpi('今月残り（ゆうちょ）', r.remain, t.remain, pr ? r.remain - pr.remain : null)}
-        ${kpi('Mizuho貯金', r.mizuhoBal, t.mizuho, pr ? r.mizuhoBal - pr.mizuhoBal : null)}
-        ${kpi('NISA運用資産', r.nisaV, t.nisaV, pr ? r.nisaV - pr.nisaV : null)}
+        ${kpi(esc(lbl('total', 'SUM（残り＋貯金＋NISA元金）')), r.total, null, pr ? r.total - pr.total : null)}
+        ${kpi(esc(lbl('remain', '今月残り（ゆうちょ）')), r.remain, t.remain, pr ? r.remain - pr.remain : null)}
+        ${kpi(esc(lbl('mizuhoBal', 'Mizuho貯金')), r.mizuhoBal, t.mizuho, pr ? r.mizuhoBal - pr.mizuhoBal : null)}
+        ${kpi(esc(lbl('nisaV', 'NISA運用資産')), r.nisaV, t.nisaV, pr ? r.nisaV - pr.nisaV : null)}
       </div>
       <div class="grid two">
         <div class="card"><h3>资产推移 — 实线=实绩，虚线=预测</h3>
           <div class="chart-legend"><span><i class="sw" style="background:var(--series-1)"></i>SUM（元金ベース）</span><span><i class="sw" style="background:var(--series-2)"></i>NISA運用資産を含む評価額</span><span><i class="sw dash"></i>预测</span></div>
           <div id="chAssets"></div></div>
-        <div class="card"><h3>每月 手取り vs 支出（含前后月份）</h3>
-          <div class="chart-legend"><span><i class="sw box" style="background:var(--series-1)"></i>IBS 手取り</span><span><i class="sw box" style="background:var(--series-2)"></i>支出合計</span><span><i class="sw box" style="background:repeating-linear-gradient(45deg,var(--text-3) 0 2px,transparent 2px 5px)"></i>预测</span></div>
+        <div class="card"><h3>每月 ${esc(lbl('takehome', '手取り'))} vs ${esc(lbl('spend', '支出'))}（含前后月份）</h3>
+          <div class="chart-legend"><span><i class="sw box" style="background:var(--series-1)"></i>${esc(lbl('takehome', 'IBS 手取り'))}</span><span><i class="sw box" style="background:var(--series-2)"></i>${esc(lbl('spend', '支出合計'))}</span><span><i class="sw box" style="background:repeating-linear-gradient(45deg,var(--text-3) 0 2px,transparent 2px 5px)"></i>预测</span></div>
           <div id="chFlow"></div></div>
       </div>
       <div class="card" style="margin-top:16px"><h3>${E.fiscalYear(cur)}年度 支出分类（实色=实绩，斜纹=预测）</h3>
@@ -200,8 +200,8 @@
     C.bars($('#chFlow'), {
       months: bm, isForecast: isFc, height: 320,
       groups: [
-        { name: 'IBS 手取り', color: css('--series-1'), values: bm.map((ym) => calc.res[ym].takehome) },
-        { name: '支出合計', color: css('--series-2'), values: bm.map((ym) => calc.res[ym].spend) },
+        { name: lbl('takehome', 'IBS 手取り'), color: css('--series-1'), values: bm.map((ym) => calc.res[ym].takehome) },
+        { name: lbl('spend', '支出合計'), color: css('--series-2'), values: bm.map((ym) => calc.res[ym].spend) },
       ],
       extraTip: (i) => { const x = calc.res[bm[i]]; return `<div class="r"><span class="k">貯蓄・投資</span><span class="num">${yen(x.saving)}</span></div><div class="r"><span class="k">今月残り</span><span class="num">${yen(x.remain)}</span></div>`; },
     });
@@ -259,7 +259,7 @@
       if (row.h) {
         const key = 's:' + row.h;
         secCollapsed = !!ui.collapsed[key]; hideBelow = null;
-        return `<tr class="h"><td class="lab tg" data-tg="${esc(key)}"><span class="tri">${secCollapsed ? '▸' : '▾'}</span>${row.h}</td>${cols.map((ym) => `<td class="${nowCls(ym)}"></td>`).join('')}<td class="yr"></td></tr>`;
+        return `<tr class="h"><td class="lab tg" data-tg="${esc(key)}"><span class="tri">${secCollapsed ? '▸' : '▾'}</span>${esc(row.hl)}<button class="mng" data-mng="${esc('label:' + row.lk)}" title="改名">✎</button></td>${cols.map((ym) => `<td class="${nowCls(ym)}"></td>`).join('')}<td class="yr"></td></tr>`;
       }
       if (secCollapsed) return '';
       const lv = row.lvl || 0;
@@ -464,6 +464,7 @@
     if (row.i && row.i.startsWith('a:')) return 'alloc:' + row.i;
     if (row.method && ((row.i || '').startsWith('t:') || (row.c || '').startsWith('m:'))) return 'method:' + row.method;
     if (row.remOf) return 'method:' + row.remOf;
+    if (row.lk) return 'label:' + row.lk;
     return '';
   }
   const S_ = () => data.settings;
@@ -514,9 +515,35 @@
     return p;
   }
 
+  // 自定义名称：优先 settings.labels，否则默认名
+  const lbl = (key, def) => ((data.settings.labels || {})[key] || def);
+  function setLabel(key, name) {
+    const S = S_(); S.labels = { ...(S.labels || {}) };
+    if (name) S.labels[key] = name; else delete S.labels[key];
+  }
   function openManage(anchor, spec) {
     const [type, ...rest] = spec.split(':');
     const S = S_();
+    if (type === 'label') {
+      const key = rest.join(':');
+      const row = E.buildLayout(S).find((r) => r.lk === key); if (!row) return;
+      const cur = row.h ? row.hl : row.l;
+      const custom = !!(S.labels || {})[key];
+      showPop(anchor, `<h4>${row.h ? '区块标题' : '项目名'}</h4>
+        <div class="sub">默认名称：${esc(row.dl)}</div>
+        <label>名称</label><input type="text" id="mName" value="${esc(cur)}" autocomplete="off">
+        <div class="row">
+          <button class="btn small" id="mDefault" ${custom ? '' : 'disabled'}>恢复默认</button>
+          <span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">保存</button></div>
+        <div class="hint">只改显示名称，金额和计算不变；名称会随同步保存到其他设备。</div>`);
+      const inp = $('#mName'); inp.focus(); inp.select();
+      const ok = () => { const name = inp.value.trim(); setLabel(key, name && name !== row.dl ? name : ''); save('名称已更新', { undoable: true }); };
+      $('#mOk').onclick = ok;
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+      $('#mCancel').onclick = closePop;
+      $('#mDefault').onclick = () => { setLabel(key, ''); save('已恢复默认名称', { undoable: true }); };
+      return;
+    }
     if (type === 'cat') {
       const c = S.cats.find((x) => x.id === rest[0]); if (!c) return;
       const isTop = !c.parent, used = catUseCount(c.id);
@@ -914,7 +941,7 @@
       if (row.h) {
         if (open) html += '</div>';
         const key = 's:' + row.h; secCollapsed = !!ui.collapsed[key]; hideBelow = null; open = true;
-        html += `<div class="msec"><div class="mh" data-tg="${esc(key)}"><span class="tri">${secCollapsed ? '▸' : '▾'}</span>${esc(row.h)}</div>`;
+        html += `<div class="msec"><div class="mh" data-tg="${esc(key)}"><span class="tri">${secCollapsed ? '▸' : '▾'}</span>${esc(row.hl)}</div>`;
         return;
       }
       if (secCollapsed || row.addRow || row.addCat || row.addMethod) return;
@@ -1043,7 +1070,7 @@
 
   function renderPlan(app) {
     const ms = monthsList().filter((ym) => !isFc(ym) && data.months[ym].plan);
-    const keys = [['takehome', 'IBS 手取り', 1], ...E.catTree(data.settings.cats).map((t) => [`c:${t.id}`, t.name, -1]), ['spend', '支出合計', -1], ['saving', '貯蓄・投資', 0], ['remain', '今月残り（月末）', 1]];
+    const keys = [['takehome', lbl('takehome', 'IBS 手取り'), 1], ...E.catTree(data.settings.cats).map((t) => [`c:${t.id}`, t.name, -1]), ['spend', lbl('spend', '支出合計'), -1], ['saving', '貯蓄・投資', 0], ['remain', lbl('remain', '今月残り') + '（月末）', 1]];
     let html = `${pageHead('预实对比', '计划（转为实绩时的预测值） vs 实际录入')}<p class="muted small">月份从「预测」转为「实绩」时，系统会把当时的预测值保存为「计划」。这里对比计划与实际录入值。差额：<span class="up">绿色</span> = 对资金有利，<span class="down">红色</span> = 不利。</p>`;
     if (!ms.length) {
       html += `<div class="card empty"><p>还没有带计划值的实绩月。<br>在「月度表」里点击某个<b>预测</b>月的表头把它转为实绩（或在月份到来时点击顶部提示），再录入实际金额即可在此对比。</p></div>`;
@@ -1094,6 +1121,7 @@
         </div>
         <div class="card" id="syncCard"></div>
         <div class="card" id="catCard" style="grid-column:1/-1"></div>
+        <div class="card" id="labCard" style="grid-column:1/-1"></div>
         <div class="card"><h2>设置</h2>
           <div class="form-grid">
             ${field('sRet', 'NISA 预期月利率（%）', (s.monthlyReturn * 100).toFixed(2), 0.01)}
@@ -1111,6 +1139,7 @@
       </div>`;
     renderSyncCard();
     catDraft = null; renderCatCard();
+    renderLabCard();
     $('#dExport').onclick = exportJson;
     $('#dImport').onclick = () => $('#fileIn').click();
     $('#dCsv').onclick = exportCsv;
@@ -1141,6 +1170,25 @@
     }
     return used;
   }
+  // 项目名称：收入 / 储蓄 / 余额等固定项目和区块标题
+  function renderLabCard() {
+    const card = $('#labCard'); if (!card) return;
+    const rows = E.buildLayout(data.settings).filter((r) => r.lk);
+    const cur = (r) => (r.h ? r.hl : r.l);
+    card.innerHTML = `<h2>项目名称</h2>
+      <p class="muted small">修改收入、储蓄、余额等项目和区块标题的显示名称（只改名字，不影响计算）。留空 = 默认名称。分类和支付方式的名称在上面的「支出分类与支付方式」中修改，也可以点月度表行名旁的 ✎。</p>
+      <table class="list"><thead><tr><th>默认名称</th><th>显示名称</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr${r.h ? ' style="background:var(--surface-2)"' : ''}><td class="${r.h ? '' : 'muted'}" style="padding-left:${r.h ? 10 : 10 + (r.lvl || 0) * 14}px">${r.h ? '<b>' + esc(r.dl) + '</b>' : esc(r.dl)}</td>
+        <td><input class="in${r.h ? ' strong' : ''}" data-lk="${esc(r.lk)}" value="${cur(r) === r.dl ? '' : esc(cur(r))}" placeholder="${esc(r.dl)}"></td></tr>`).join('')}
+      </tbody></table>
+      <div class="row" style="margin-top:10px"><button class="btn small" id="labReset" ${Object.keys(data.settings.labels || {}).length ? '' : 'disabled'}>全部恢复默认</button></div>`;
+    card.querySelectorAll('input[data-lk]').forEach((i) => i.addEventListener('change', () => {
+      const r = rows.find((x) => x.lk === i.dataset.lk); const v = i.value.trim();
+      setLabel(i.dataset.lk, v && v !== r.dl ? v : ''); save('名称已更新', { undoable: true });
+    }));
+    $('#labReset').onclick = () => { if (!confirm('把所有项目名称恢复为默认？')) return; data.settings.labels = {}; save('已恢复默认名称', { undoable: true }); };
+  }
+
   function renderCatCard() {
     const card = $('#catCard'); if (!card) return;
     if (!catDraft) catDraft = JSON.parse(JSON.stringify({ cats: data.settings.cats, methods: data.settings.methods }));
@@ -1251,7 +1299,7 @@
     const lines = [['项目', ...months].join(','), ['区分', ...months.map((ym) => (isFc(ym) ? '预测' : '实绩'))].join(',')];
     E.buildLayout(data.settings).forEach((row) => {
       if (row.addRow) return;
-      if (row.h) { lines.push(`【${row.h}】`); return; }
+      if (row.h) { lines.push(`【${row.hl}】`); return; }
       const label = row.l.replace(/,/g, ' ');
       lines.push([label, ...months.map((ym) => {
         const m = data.months[ym], r = calc.res[ym];

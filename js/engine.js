@@ -207,6 +207,13 @@
     L.push({ c: 'delta', l: '増減', cls: 'sum' });
     L.push({ c: 'huBal', l: '胡 (711) 残高', ov: 'ov_hu', cls: 'bal' });
     L.forEach((row) => { if (row.i && !row.l) row.l = INPUTS[row.i]; });
+    // 自定义项目名（settings.labels）：区块标题 + 收入 / 储蓄 / 余额等固定行
+    // （分类与支付方式的行名来自分类、支付方式本身的名称，不在这里改）
+    const lab = s.labels || {};
+    L.forEach((row) => {
+      if (row.h) { row.lk = 'h:' + row.h; row.dl = row.h; row.hl = lab[row.lk] || row.h; }
+      else if ((row.i || row.c) && !row.method && !row.cat) { row.lk = row.i || row.c; row.dl = row.l; if (lab[row.lk]) row.l = lab[row.lk]; }
+    });
     return L;
   }
 

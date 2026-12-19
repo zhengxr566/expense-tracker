@@ -181,6 +181,7 @@
       L.push({ c: `c:${t.id}`, l: t.name, cls: 'sum strong', cat: t.id });
       t.children.forEach((c) => L.push({ c: `c:${c.id}`, l: c.name, cls: 'sum', lvl: 1, cat: c.id }));
     });
+    L.push({ addCat: true });
 
     L.push({ h: '支払方法別（入力）' });
     const cname = (id) => (s.cats.find((c) => c.id === id) || {}).name || '?';
@@ -188,9 +189,10 @@
       if (m.kind === 'total') L.push({ i: `t:${m.id}`, l: `${m.name}（合計・請求額）`, cls: 'card strong', method: m.id });
       else L.push({ c: `m:${m.id}`, l: `${m.name}（合計）`, cls: 'card strong sum', method: m.id });
       (m.rows || []).forEach((cid) => L.push({ i: `a:${m.id}:${cid}`, l: `→ ${cname(cid)}`, lvl: 1, method: m.id, cat: cid }));
-      if (m.kind === 'total') L.push({ c: `rem:${m.id}`, l: `→ ${cname(m.def)}（残り自動）`, lvl: 1, cls: 'rem' });
-      L.push({ addRow: m.id });
+      if (m.kind === 'total') L.push({ c: `rem:${m.id}`, l: `→ ${cname(m.def)}（残り自動）`, lvl: 1, cls: 'rem', method: m.id, cat: m.def, remOf: m.id });
+      L.push({ addRow: m.id, lvl: 1 });
     });
+    L.push({ addMethod: true });
 
     L.push({ h: '貯蓄・投資' });
     ['mizuho_in', 'mizuho', 'nisa_t', 'nisa_g'].forEach((i) => L.push({ i }));

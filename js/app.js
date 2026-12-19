@@ -12,7 +12,11 @@
 
   let data = load();
   let calc = E.computeAll(data);
-  const view = { tab: 'dash', fy: null };
+  const view = { tab: 'dash', fy: null, scroll: null };
+  // 界面偏好（折叠状态等）只保存在本机，不同步
+  const UIKEY = 'expense-tracker-ui';
+  const ui = (() => { try { return { collapsed: { 'r:base': true }, hideEmpty: false, ...(JSON.parse(localStorage.getItem(UIKEY)) || {}) }; } catch (e) { return { collapsed: { 'r:base': true }, hideEmpty: false }; } })();
+  const saveUi = () => localStorage.setItem(UIKEY, JSON.stringify(ui));
 
   function defaults() {
     return { app: 'expense-tracker', version: 2, settings: E.defaultSettings(), months: {} };
@@ -60,11 +64,13 @@
 
   function render() {
     closePop();
+    const sy = window.scrollY;
     document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === view.tab));
     renderBanner();
     const app = $('#app');
     if (!monthsList().length && view.tab !== 'data') { app.innerHTML = emptyHtml(); bindEmpty(); return; }
     ({ dash: renderDash, table: renderTable, plan: renderPlan, data: renderData })[view.tab](app);
+    window.scrollTo(0, sy);
   }
 
   // 已到来但仍是「预测」的月份 → 提示转为实绩
@@ -204,7 +210,7 @@
       const m = data.months[ym];
       if (!m) return `<th class="colhead"><span class="m">${+ym.slice(5)}月</span><span class="pill" style="opacity:.4">—</span></th>`;
       const fc = m.status === 'forecast';
-      return `<th class="colhead ${fc ? 'fc' : ''}" data-ym="${ym}" title="点击切换 实绩/预测"><span class="m">${+ym.slice(5)}月</span><span class="pill ${fc ? 'forecast' : 'actual'}">${fc ? '预测' : '实绩'}</span></th>`;
+      return `<th class="colhead ${fc ? 'fc' : ''}${ym === thisYm ? ' now' : ''}" data-ym="${ym}" title="点击切换 实绩/预测"><span class="m">${+ym.slice(5)}月</span><span class="pill ${fc ? 'forecast' : 'actual'}">${fc ? '预测' : '实绩'}</span></th>`;
     }).join('');
 
     const sumable = (row) => !(row.cls || '').includes('bal') && !row.ov && row.i !== 'profit' && !(row.i || '').startsWith('ov_');
@@ -219,15 +225,32 @@
       (ids.length ? ids : [catId]).forEach((cid) => Object.entries(r.byCat[cid] || {}).forEach(([mid, v]) => { agg[mid] = (agg[mid] || 0) + v; }));
       return Object.entries(agg).map(([mid, v]) => `${methodName(mid)} ${plain(v)}`).join(' / ');
     };
-    const body = layout.map((row) => {
-      if (row.h) return `<tr class="h"><td class="lab">${row.h}</td>${cols.map(() => '<td></td>').join('')}<td class="yr"></td></tr>`;
+    const rowKey = (row) => 'r:' + (row.i || row.c || row.addRow || '');
+    const nowCls = (ym) => (ym === thisYm ? ' now' : '');
+    let secCollapsed = false, hideBelow = null;
+    const body = layout.map((row, idx) => {
+      if (row.h) {
+        const key = 's:' + row.h;
+        secCollapsed = !!ui.collapsed[key]; hideBelow = null;
+        return `<tr class="h"><td class="lab tg" data-tg="${esc(key)}"><span class="tri">${secCollapsed ? '▸' : '▾'}</span>${row.h}</td>${cols.map((ym) => `<td class="${nowCls(ym)}"></td>`).join('')}<td class="yr"></td></tr>`;
+      }
+      if (secCollapsed) return '';
+      const lv = row.lvl || 0;
+      if (hideBelow !== null) { if (lv > hideBelow) return ''; hideBelow = null; }
+      const next = layout[idx + 1];
+      const isParent = !!(next && !next.h && (next.lvl || 0) > lv);
+      const collapsed = isParent && !!ui.collapsed[rowKey(row)];
+      if (collapsed) hideBelow = lv;
+      if (row.addCat || row.addMethod) {
+        return `<tr class="add"><td class="lab"><button class="link addbtn" data-new="${row.addCat ? 'cat' : 'method'}">＋ ${row.addCat ? '新建大分類' : '新建支付方式'}</button></td>${cols.map((ym) => `<td class="${nowCls(ym)}"></td>`).join('')}<td class="yr"></td></tr>`;
+      }
       if (row.addRow) {
         const m = S.methods.find((x) => x.id === row.addRow);
         const opts = E.leafCats(S.cats).filter((c) => !m.rows.includes(c.id));
         return `<tr class="add"><td class="lab lvl1"><select class="addSel" data-m="${m.id}"><option value="">＋ 添加分类明细…</option>${
           E.catTree(S.cats).map((t) => { const leaves = (t.children.length ? t.children : [t]).filter((c) => opts.includes(c));
             return leaves.length ? `<optgroup label="${esc(t.name)}">${leaves.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>` : ''; }).join('')
-        }</select></td>${cols.map(() => '<td></td>').join('')}<td class="yr"></td></tr>`;
+        }<option value="__new">＋ 新建分类…</option></select></td>${cols.map(() => '<td></td>').join('')}<td class="yr"></td></tr>`;
       }
       const label = row.l;
       const cls = `${row.cls || ''}`;
@@ -236,7 +259,7 @@
         const m = data.months[ym];
         const r = res[ym];
         if (!m || !r) return '<td></td>';
-        const fc = m.status === 'forecast' ? 'fc' : '';
+        const fc = (m.status === 'forecast' ? 'fc' : '') + nowCls(ym);
         let val, kls = 'v num ' + fc, attrs = '', note = '';
         if (row.i) {
           const has = typeof m.v[row.i] === 'number';
@@ -247,7 +270,8 @@
           attrs = `data-ym="${ym}" data-k="${row.i}"`;
         } else {
           val = r[row.c];
-          if (row.cat && row.c) { const tip = catTip(r, row.cat); if (tip) note = tip; }
+          const isCatRow = row.c && row.c.startsWith('c:');
+          if (isCatRow) { const tip = catTip(r, row.cat); if (tip) note = tip; }
           if (row.ov) {
             kls += ' ovable';
             attrs = `data-ym="${ym}" data-k="${row.ov}" data-calc="${row.c}"`;
@@ -255,21 +279,31 @@
             note = m.notes[row.ov];
           } else kls += ' calc';
         }
-        if (note && !(row.cat && row.c)) kls += ' has-note';
+        if (note && !(row.c && row.c.startsWith('c:'))) kls += ' has-note';
         if (val < 0) kls += ' neg';
         if (!val) kls += ' zero';
         yr += val;
         const title = [note, kls.includes(' ov') ? '余额实绩值（覆盖计算值）' : '', kls.includes('auto') ? row.hint : '', kls.includes('from-plan') ? '仍是预测时的计划值' : ''].filter(Boolean).join(' · ');
         return `<td class="${kls}" ${attrs} ${title ? `title="${esc(title)}"` : ''}>${val ? plain(val) : '–'}</td>`;
       }).join('');
+      // 隐藏空行：全年度为 0 的叶子行（余额与合计行除外）
+      if (ui.hideEmpty && !isParent && !row.ov && !/bal|total/.test(cls) && cols.every((ym) => {
+        const m = data.months[ym], r = res[ym]; if (!m || !r) return true;
+        return !(row.i ? (typeof m.v[row.i] === 'number' ? m.v[row.i] : row.auto ? r[row.auto] : 0) : r[row.c]);
+      })) return '';
       const yrCell = sumable(row) ? `<td class="num yr">${plain(yr)}</td>` : '<td class="yr"></td>';
       const lvl = row.lvl ? `lvl${Math.min(row.lvl, 3)}` : '';
-      // 支付方式下的分类行：全年度都没有值时可删除
-      let del = '';
-      if (row.i && row.i.startsWith('a:') && !monthsList().some((ym) => typeof (data.months[ym] || { v: {} }).v[row.i] === 'number')) {
-        del = ` <button class="x" data-del="${row.i}" title="删除此行">×</button>`;
+      const tri = isParent ? `<span class="tri">${collapsed ? '▸' : '▾'}</span>` : '<span class="tri"></span>';
+      // 支付方式下的行：标出所属大分類
+      let badge = '';
+      if (row.method && row.cat && (row.i || row.remOf)) {
+        const c = S.cats.find((x) => x.id === row.cat), top = c && c.parent ? S.cats.find((x) => x.id === c.parent) : null;
+        if (top) badge = `<span class="catbadge">${esc(top.name)}</span>`;
       }
-      return `<tr class="${cls}"><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''}" title="${esc(label)}">${esc(label)}${del}</td>${cells}${yrCell}</tr>`;
+      const mng = manageSpec(row);
+      const mbtn = mng ? `<button class="mng" data-mng="${esc(mng)}" title="编辑 / 移动 / 删除">✎</button>` : '';
+      const shown = row.method && row.i && row.i.startsWith('a:') ? esc(label.replace(/^→ /, '')) : esc(label);
+      return `<tr class="${cls}"><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''} ${isParent ? 'tg' : ''}" ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''} title="${esc(label)}${isParent ? '（点击折叠/展开）' : ''}">${tri}${row.method && row.i && row.i.startsWith('a:') ? '<span class="arrow">→</span>' : ''}${shown}${badge}${mbtn}</td>${cells}${yrCell}</tr>`;
     }).join('');
 
     app.innerHTML = `
@@ -278,10 +312,15 @@
         <div class="fy">${fy}年度</div>
         <button class="btn" id="fyNext" ${fys.indexOf(fy) >= fys.length - 1 ? 'disabled' : ''}>▶</button>
         <select id="fySel" class="btn">${fys.map((y) => `<option value="${y}" ${y === fy ? 'selected' : ''}>${y}年度</option>`).join('')}</select>
-        <span class="muted small" style="margin-left:8px">点击数字编辑 · 点击月份切换实绩/预测 · <span style="color:var(--ov)">●</span> 余额实绩值 · <i>斜体</i> 自动计算</span>
+        <span class="row" style="margin-left:8px">
+          <button class="btn small" id="expAll">全部展开</button>
+          <button class="btn small" id="colAll">全部折叠</button>
+          <label class="small chk"><input type="checkbox" id="hideEmpty" ${ui.hideEmpty ? 'checked' : ''}> 隐藏空行</label>
+        </span>
         <span style="margin-left:auto" class="row">
           <button class="btn" id="addFc">＋ 延长预测 12 个月</button>
         </span>
+        <div class="muted small help">点击数字编辑（<kbd>Enter</kbd> 保存并到下一行 · <kbd>Tab</kbd> 到下个月 · <kbd>Esc</kbd> 取消）· 点击 ▾ 折叠 · 点击月份切换实绩/预测 · <span style="color:var(--ov)">●</span> 余额实绩值 · <i>斜体</i> 自动计算</div>
       </div>
       <div class="tbl-wrap"><table class="sheet">
         <thead><tr><th class="lab">项目</th>${head}<th class="yr">年度合计</th></tr></thead>
@@ -291,22 +330,39 @@
     $('#fyNext').onclick = () => { view.fy = fys[fys.indexOf(fy) + 1]; render(); };
     $('#fySel').onchange = (e) => { view.fy = +e.target.value; render(); };
     $('#addFc').onclick = extendForecast;
+    // 折叠
+    app.querySelectorAll('[data-tg]').forEach((td) => td.addEventListener('click', (e) => {
+      if (e.target.closest('button,select')) return;
+      const k = td.dataset.tg; if (ui.collapsed[k]) delete ui.collapsed[k]; else ui.collapsed[k] = true;
+      saveUi(); render();
+    }));
+    $('#expAll').onclick = () => { ui.collapsed = {}; saveUi(); render(); };
+    $('#colAll').onclick = () => {
+      layout.forEach((row, i) => { const nx = layout[i + 1]; if (!row.h && nx && !nx.h && (nx.lvl || 0) > (row.lvl || 0)) ui.collapsed[rowKey(row)] = true; });
+      saveUi(); render();
+    };
+    $('#hideEmpty').onchange = (e) => { ui.hideEmpty = e.target.checked; saveUi(); render(); };
+    // 保持表格滚动位置（编辑、折叠后不跳回顶部）
+    const wrap = $('.tbl-wrap');
+    if (view.scroll && view.scroll.fy === fy) { wrap.scrollTop = view.scroll.top; wrap.scrollLeft = view.scroll.left; }
+    else {
+      view.scroll = null;
+      const nowTh = app.querySelector('th.now');   // 首次打开：横向滚到当前月
+      if (nowTh) wrap.scrollLeft = Math.max(0, nowTh.offsetLeft - wrap.querySelector('thead .lab').offsetWidth - 92 * 2);
+    }
+    wrap.addEventListener('scroll', () => { view.scroll = { fy, top: wrap.scrollTop, left: wrap.scrollLeft }; if (editing) positionPop(); });
     app.querySelectorAll('th.colhead[data-ym]').forEach((th) => th.addEventListener('click', () => toggleStatus(th.dataset.ym)));
     app.querySelectorAll('td.v[data-k]').forEach((td) => td.addEventListener('click', () => openEditor(td)));
     app.querySelectorAll('select.addSel').forEach((sel) => sel.addEventListener('change', () => {
       if (!sel.value) return;
       const m = data.settings.methods.find((x) => x.id === sel.dataset.m);
       const order = data.settings.cats.map((c) => c.id);
+      if (sel.value === '__new') { sel.value = ''; openManage(sel, 'newcat:' + m.id); return; }
       m.rows = [...m.rows, sel.value].sort((a, b) => order.indexOf(a) - order.indexOf(b));
       save(`已添加：${m.name} → ${catName(sel.value)}`);
     }));
-    app.querySelectorAll('button.x[data-del]').forEach((b) => b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const [, mid, cid] = b.dataset.del.split(':');
-      const m = data.settings.methods.find((x) => x.id === mid);
-      m.rows = m.rows.filter((x) => x !== cid);
-      save();
-    }));
+    app.querySelectorAll('button.mng').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, b.dataset.mng); }));
+    app.querySelectorAll('button[data-new]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, b.dataset.new === 'cat' ? 'newcat' : 'newmethod'); }));
   }
 
   function toggleStatus(ym) {
@@ -334,10 +390,185 @@
     save(`已按 ${ymLabel(last)} 的数值追加 12 个月预测`);
   }
 
+  // ---------------------------------------------------------------- 在月度表中管理分类 / 支付方式 / 支出项目
+  function manageSpec(row) {
+    if (row.c && row.c.startsWith('c:')) return 'cat:' + row.cat;
+    if (row.i && row.i.startsWith('a:')) return 'alloc:' + row.i;
+    if (row.method && ((row.i || '').startsWith('t:') || (row.c || '').startsWith('m:'))) return 'method:' + row.method;
+    if (row.remOf) return 'method:' + row.remOf;
+    return '';
+  }
+  const S_ = () => data.settings;
+  const catName = (id) => (S_().cats.find((c) => c.id === id) || {}).name || id;
+  const monthsUsing = (pred) => Object.values(data.months).filter((m) => [m.v, m.plan || {}].some((v) => Object.keys(v).some((k) => pred(k) && v[k]))).length;
+  const catIdsUnder = (id) => [id, ...S_().cats.filter((c) => c.parent === id).map((c) => c.id)];
+  const catUseCount = (id) => { const ids = catIdsUnder(id); return monthsUsing((k) => k.startsWith('a:') && ids.includes(k.split(':')[2])); };
+  // 把某支付方式的分类行 from → to（金额相加），备注合并
+  function moveAlloc(mid, from, to) {
+    const a = `a:${mid}:${from}`, b = `a:${mid}:${to}`;
+    for (const ym in data.months) {
+      const m = data.months[ym];
+      [m.v, m.plan].forEach((v) => { if (v && typeof v[a] === 'number') { v[b] = (typeof v[b] === 'number' ? v[b] : 0) + v[a]; delete v[a]; } });
+      if (m.notes[a]) { m.notes[b] = [m.notes[b], m.notes[a]].filter(Boolean).join(' / '); delete m.notes[a]; }
+    }
+    const meth = S_().methods.find((x) => x.id === mid);
+    const order = S_().cats.map((c) => c.id);
+    meth.rows = [...new Set(meth.rows.map((r) => (r === from ? to : r)))].sort((x, y) => order.indexOf(x) - order.indexOf(y));
+  }
+  // 新建小分類：如果父分类原本直接有金额，先把这些金额移到新小分類
+  function addCat(name, parent) {
+    const id = newId();
+    const cats = S_().cats;
+    const wasLeaf = parent && !cats.some((c) => c.parent === parent);
+    const idx = parent ? cats.map((c) => c.id === parent || c.parent === parent).lastIndexOf(true) : cats.length - 1;
+    cats.splice(idx + 1, 0, { id, name, parent: parent || null });
+    if (wasLeaf) {   // 大分類原本直接有金额 → 移到这个新小分類
+      S_().methods.forEach((m) => {
+        if (m.rows.includes(parent) || Object.values(data.months).some((mm) => typeof mm.v[`a:${m.id}:${parent}`] === 'number')) moveAlloc(m.id, parent, id);
+        if (m.def === parent) m.def = id;
+      });
+    }
+    return id;
+  }
+  const catSelect = (id, sel, opts = {}) => `<select id="${id}" class="in">${E.catTree(S_().cats).map((t) => {
+    const ls = t.children.length ? t.children : [t];
+    return `<optgroup label="${esc(t.name)}">${ls.filter((c) => !(opts.exclude || []).includes(c.id)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`;
+  }).join('')}${opts.allowNew ? '<option value="__new">＋ 新建分类…</option>' : ''}</select>`;
+  const topSelect = (id, sel) => `<select id="${id}" class="in"><option value="">（作为大分類）</option>${E.catTree(S_().cats).map((t) => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`;
+
+  function showPop(anchor, html) {
+    const p = $('#pop'); p.innerHTML = html; p.hidden = false; editing = null;
+    const r = anchor.getBoundingClientRect();
+    p.style.left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 320)) + 'px';
+    p.style.top = r.bottom + window.scrollY + 4 + 'px';
+    const f = p.querySelector('input,select'); if (f) { f.focus({ preventScroll: true }); if (f.select) f.select(); }
+    p.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = p.querySelector('.btn.primary'); if (b) b.click(); } }));
+    return p;
+  }
+
+  function openManage(anchor, spec) {
+    const [type, ...rest] = spec.split(':');
+    const S = S_();
+    if (type === 'cat') {
+      const c = S.cats.find((x) => x.id === rest[0]); if (!c) return;
+      const isTop = !c.parent, used = catUseCount(c.id);
+      const defUsers = S.methods.filter((m) => catIdsUnder(c.id).includes(m.def)).map((m) => m.name);
+      const p = showPop(anchor, `<h4>${isTop ? '大分類' : '小分類'}：${esc(c.name)}</h4>
+        <div class="sub">${used ? `${used} 个月份有金额` : '尚无金额'}</div>
+        <label>名称</label><input type="text" id="mName" value="${esc(c.name)}">
+        ${isTop ? '' : `<label>所属大分類</label>${topSelect('mParent', c.parent).replace('<option value="">（作为大分類）</option>', '')}`}
+        <div class="row">
+          ${isTop ? '<button class="btn small" id="mAddChild">＋ 小分類</button>' : ''}
+          <button class="btn small danger" id="mDel" ${used || defUsers.length ? 'disabled' : ''} title="${used ? '有金额的分类不能删除（可先把支付方式下的行移到其他分类）' : defUsers.length ? '是「' + esc(defUsers.join('、')) + '」的余额归入分类' : ''}">删除</button>
+          <span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">保存</button></div>
+        ${used || defUsers.length ? `<div class="hint">${used ? '有金额，不能删除。' : ''}${defUsers.length ? `是 ${esc(defUsers.join('、'))} 的余额归入分类。` : ''}</div>` : ''}`);
+      $('#mCancel').onclick = closePop;
+      $('#mOk').onclick = () => {
+        const name = $('#mName').value.trim(); if (!name) return;
+        c.name = name;
+        if (!isTop) {
+          const np = $('#mParent').value;
+          if (np && np !== c.parent) { c.parent = np; const cats = S.cats.filter((x) => x.id !== c.id); const i = cats.map((x) => x.id === np || x.parent === np).lastIndexOf(true); cats.splice(i + 1, 0, c); S.cats = cats; }
+        }
+        save('分类已更新');
+      };
+      if ($('#mAddChild')) $('#mAddChild').onclick = () => openManage(anchor, 'newcat::' + c.id);
+      $('#mDel').onclick = () => {
+        if (!confirm(`删除分类「${c.name}」${isTop ? '及其小分類' : ''}？`)) return;
+        const ids = catIdsUnder(c.id);
+        S.cats = S.cats.filter((x) => !ids.includes(x.id));
+        S.methods.forEach((m) => { m.rows = m.rows.filter((r) => !ids.includes(r)); });
+        save('已删除分类');
+      };
+    } else if (type === 'newcat') {
+      // newcat:<methodId?>:<parent?>
+      const mid = rest[0] || '', parent = rest[1] || (S.cats.find((c) => c.id === 'living') ? 'living' : '');
+      const forTop = spec === 'newcat';
+      const p = showPop(anchor, `<h4>${forTop ? '新建大分類' : '新建分类'}</h4>
+        ${mid ? `<div class="sub">并添加到「${esc(S.methods.find((m) => m.id === mid).name)}」下</div>` : ''}
+        <label>名称</label><input type="text" id="mName" placeholder="${forTop ? '例：教育費' : '例：美容費'}">
+        ${forTop ? '' : `<label>放在哪个大分類下</label>${topSelect('mParent', parent)}`}
+        <div class="row"><span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">创建</button></div>`);
+      $('#mCancel').onclick = closePop;
+      $('#mOk').onclick = () => {
+        const name = $('#mName').value.trim(); if (!name) return;
+        const par = forTop ? null : ($('#mParent').value || null);
+        const id = addCat(name, par);
+        if (mid) { const m = S.methods.find((x) => x.id === mid); const order = S.cats.map((c) => c.id); m.rows = [...m.rows, id].sort((a, b) => order.indexOf(a) - order.indexOf(b)); }
+        save(`已创建分类「${name}」`);
+      };
+    } else if (type === 'alloc') {
+      const key = rest.join(':'); const [, mid, cid] = key.split(':');
+      const m = S.methods.find((x) => x.id === mid), c = S.cats.find((x) => x.id === cid);
+      const used = monthsUsing((k) => k === key);
+      const p = showPop(anchor, `<h4>${esc(m.name)} → ${esc(c ? c.name : cid)}</h4>
+        <div class="sub">${used ? `${used} 个月份有金额` : '尚无金额'}</div>
+        <label>归入的分类（更改会把全部月份的金额一起移过去）</label>${catSelect('mCat', cid, { allowNew: false })}
+        <div class="row"><button class="btn small danger" id="mDel">${used ? '删除行（金额归入余额）' : '删除此行'}</button>
+          <span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">保存</button></div>
+        ${used && m.kind === 'items' ? '<div class="hint">该支付方式是明细合计型，删除行会让合计减少。</div>' : ''}`);
+      $('#mCancel').onclick = closePop;
+      $('#mOk').onclick = () => { const to = $('#mCat').value; if (to !== cid) { moveAlloc(mid, cid, to); save(`已移到「${catName(to)}」`); } else closePop(); };
+      $('#mDel').onclick = () => {
+        if (used && !confirm(`删除「${m.name} → ${c ? c.name : cid}」行？\n${used} 个月份的金额会${m.kind === 'total' ? '自动归入余额（' + catName(m.def) + '）' : '被删除'}。`)) return;
+        for (const ym in data.months) { const mm = data.months[ym]; [mm.v, mm.plan].forEach((v) => { if (v) delete v[key]; }); delete mm.notes[key]; }
+        m.rows = m.rows.filter((r) => r !== cid);
+        save('已删除行');
+      };
+    } else if (type === 'method' || type === 'newmethod') {
+      const isNew = type === 'newmethod';
+      const m = isNew ? { id: newId(), name: '', kind: 'total', def: S.methods[0] ? S.methods[0].def : E.leafCats(S.cats)[0].id, rows: [] } : S.methods.find((x) => x.id === rest[0]);
+      const used = isNew ? 0 : monthsUsing((k) => k === 't:' + m.id || k.startsWith(`a:${m.id}:`));
+      showPop(anchor, `<h4>${isNew ? '新建支付方式' : esc(m.name)}</h4>
+        <label>名称</label><input type="text" id="mName" value="${esc(m.name)}" placeholder="例：楽天カード">
+        <label>类型</label><select id="mKind" class="in"><option value="total" ${m.kind === 'total' ? 'selected' : ''}>合计输入（卡的請求額等），余额自动归入分类</option><option value="items" ${m.kind === 'items' ? 'selected' : ''}>明细合计（合计 = 各分类之和）</option></select>
+        <label>余额归入</label>${catSelect('mDef', m.def)}
+        <div class="row">${isNew ? '' : `<button class="btn small danger" id="mDel" ${used ? 'disabled title="有金额的支付方式不能删除"' : ''}>删除</button>`}
+          <span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">${isNew ? '创建' : '保存'}</button></div>
+        ${used ? `<div class="hint">${used} 个月份有金额，不能删除（可以改名）。</div>` : ''}`);
+      $('#mCancel').onclick = closePop;
+      $('#mOk').onclick = () => {
+        const name = $('#mName').value.trim(); if (!name) return;
+        Object.assign(m, { name, kind: $('#mKind').value, def: $('#mDef').value });
+        if (isNew) S.methods.push(m);
+        save(isNew ? `已创建支付方式「${name}」` : '支付方式已更新');
+      };
+      if ($('#mDel')) $('#mDel').onclick = () => { if (!confirm(`删除支付方式「${m.name}」？`)) return; S.methods = S.methods.filter((x) => x.id !== m.id); save('已删除支付方式'); };
+    }
+  }
+
   // ---------------------------------------------------------------- popover editor
-  function closePop() { const p = $('#pop'); p.hidden = true; p.innerHTML = ''; }
+  let editing = null;   // { ym, k }
+  function closePop() { const p = $('#pop'); p.hidden = true; p.innerHTML = ''; editing = null; }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
-  document.addEventListener('mousedown', (e) => { const p = $('#pop'); if (!p.hidden && !p.contains(e.target) && !e.target.closest('td.v')) closePop(); });
+  document.addEventListener('mousedown', (e) => { const p = $('#pop'); if (!p.hidden && !p.contains(e.target) && !e.target.closest('td.v,button.mng,button[data-new],select.addSel')) closePop(); });
+  const cellOf = (ym, k) => document.querySelector(`td.v[data-ym="${ym}"][data-k="${CSS.escape(k)}"]`);
+
+  // 让单元格完整可见（避开固定的表头和左侧项目列）
+  function ensureVisible(td) {
+    const wrap = td.closest('.tbl-wrap'); if (!wrap) return;
+    const w = wrap.getBoundingClientRect(), r = td.getBoundingClientRect();
+    const headH = wrap.querySelector('thead').getBoundingClientRect().height;
+    const labW = wrap.querySelector('thead .lab').getBoundingClientRect().width;
+    if (r.top < w.top + headH) wrap.scrollTop -= w.top + headH - r.top + 4;
+    else if (r.bottom > w.bottom - 14) wrap.scrollTop += r.bottom - w.bottom + 18;
+    if (r.left < w.left + labW) wrap.scrollLeft -= w.left + labW - r.left + 4;
+    else if (r.right > w.right - 14) wrap.scrollLeft += r.right - w.right + 18;
+    const pr = td.getBoundingClientRect();   // 页面方向
+    if (pr.bottom + 260 > window.innerHeight) window.scrollBy(0, Math.min(pr.bottom + 260 - window.innerHeight, pr.top - 120));
+  }
+  function positionPop() {
+    if (!editing) return;
+    const td = cellOf(editing.ym, editing.k); const p = $('#pop');
+    if (!td) return;
+    const r = td.getBoundingClientRect();
+    const pw = p.offsetWidth || 300;
+    let left = r.left + window.scrollX;
+    if (left + pw > window.scrollX + document.documentElement.clientWidth - 10) left = r.right + window.scrollX - pw;
+    p.style.left = Math.max(8, left) + 'px';
+    p.style.top = r.bottom + window.scrollY + 4 + 'px';
+  }
+  function flash(ym, k) { const td = cellOf(ym, k); if (td) { td.classList.add('flash'); setTimeout(() => td.classList.remove('flash'), 900); } }
 
   function openEditor(td) {
     const ym = td.dataset.ym, k = td.dataset.k, calcKey = td.dataset.calc;
@@ -347,14 +578,25 @@
     const label = row.l || E.INPUTS[k] || k;
     const cur = typeof m.v[k] === 'number' ? m.v[k] : '';
     const later = monthsList().filter((x) => x > ym && isFc(x));
+    const prevM = data.months[E.ymAdd(ym, -1)];
+    const prevV = prevM && typeof prevM.v[k] === 'number' ? prevM.v[k] : null;
     const p = $('#pop');
     const autoInfo = isOv ? `计算值：${yen(calc.res[ym][calcKey])}。填写实际余额后，以后各月从该值继续计算；留空 = 按公式计算。`
       : row.auto ? `留空 = 自动（${row.hint}），当前 ${yen(calc.res[ym][row.auto])}` : '';
+    // 分配行：显示所属分类
+    let catInfo = '';
+    if (k.startsWith('a:')) {
+      const [, mid, cid] = k.split(':');
+      const c = data.settings.cats.find((x) => x.id === cid); const top = c && c.parent ? data.settings.cats.find((x) => x.id === c.parent) : null;
+      const mm = data.settings.methods.find((x) => x.id === mid);
+      catInfo = `<div class="sub">${esc(mm ? mm.name : mid)} → <span class="catbadge">${esc(top ? top.name + ' › ' : '')}${esc(c ? c.name : cid)}</span></div>`;
+    }
     p.innerHTML = `
-      <h4>${esc(label)}</h4>
+      <h4>${esc(label.replace(/^→ /, ''))}</h4>
       <div class="sub">${ymLabel(ym)} · <span class="pill ${m.status === 'forecast' ? 'forecast' : 'actual'}">${m.status === 'forecast' ? '预测' : '实绩'}</span>
         ${m.plan && typeof m.plan[k] === 'number' ? ` · 计划 ${yen(m.plan[k])}` : ''}</div>
-      <label>${isOv ? '实际余额' : '金额（円）'}</label>
+      ${catInfo}
+      <label>${isOv ? '实际余额' : '金额（円）'}${prevV !== null ? ` <button class="link" id="pPrev" title="使用上个月的数值">上月 ${plain(prevV)} ↵</button>` : ''}</label>
       <input type="text" inputmode="decimal" class="big" id="pVal" value="${cur === '' ? '' : cur}" placeholder="${row.auto || isOv ? '自动' : '0'}" autocomplete="off">
       <div class="hint">可输入算式，如 <code>12000+3480</code>。${autoInfo}</div>
       <label>备注</label>
@@ -364,15 +606,12 @@
         <span style="flex:1"></span>
         <button class="btn small" id="pCancel">取消</button>
         <button class="btn small primary" id="pSave">保存</button>
-      </div>`;
+      </div>
+      <div class="hint keys"><kbd>Enter</kbd> 保存↓ <kbd>Shift+Enter</kbd> ↑ <kbd>Tab</kbd> 下月 <kbd>Shift+Tab</kbd> 上月 <kbd>Esc</kbd> 关闭</div>`;
     p.hidden = false;
-    const r = td.getBoundingClientRect();
-    const pw = 300;
-    let left = r.left + window.scrollX;
-    if (left + pw > window.scrollX + document.documentElement.clientWidth - 10) left = r.right + window.scrollX - pw;
-    p.style.left = Math.max(8, left) + 'px';
-    p.style.top = r.bottom + window.scrollY + 4 + 'px';
-    const inp = $('#pVal'); inp.focus(); inp.select();
+    editing = { ym, k };
+    positionPop();
+    const inp = $('#pVal'); inp.focus({ preventScroll: true }); inp.select();
 
     const parse = () => {
       const s = inp.value.replace(/[,，¥円\s]/g, '').replace(/[−ー]/g, '-');
@@ -380,20 +619,45 @@
       if (!/^[-+*/().\d]+$/.test(s)) return NaN;
       try { const v = Function(`"use strict";return (${s})`)(); return isFinite(v) ? Math.round(v * 100) / 100 : NaN; } catch (e) { return NaN; }
     };
-    const apply = (fill) => {
+    // 下一个要编辑的单元格（在保存、重绘之前从当前表格算出）
+    const target = (dir) => {
+      if (!dir) return null;
+      if (dir === 'down' || dir === 'up') {
+        const list = [...document.querySelectorAll(`td.v[data-k][data-ym="${ym}"]`)];
+        const i = list.indexOf(cellOf(ym, k));
+        const t = list[i + (dir === 'down' ? 1 : -1)];
+        return t ? { ym, k: t.dataset.k } : null;
+      }
+      const ny = E.ymAdd(ym, dir === 'right' ? 1 : -1);
+      return data.months[ny] ? { ym: ny, k } : null;
+    };
+    const apply = (fill, dir) => {
       const v = parse();
       if (Number.isNaN(v)) { inp.style.borderColor = 'var(--neg)'; inp.focus(); return; }
+      const tgt = target(dir);
+      const old = m.v[k], oldNote = m.notes[k] || '';
       const set = (mm) => { if (v === null) delete mm.v[k]; else mm.v[k] = v; };
       set(m);
       const note = $('#pNote').value.trim();
       if (note) m.notes[k] = note; else delete m.notes[k];
       if (fill) later.forEach((x) => set(data.months[x]));
-      save(fill ? `已填充到之后 ${later.length} 个预测月` : null);
+      const changed = fill || old !== m.v[k] || oldNote !== note;
+      if (changed) save(fill ? `已填充到之后 ${later.length} 个预测月` : null); else closePop();
+      flash(ym, k);
+      if (tgt) {
+        if (E.fiscalYear(tgt.ym) !== view.fy) { view.fy = E.fiscalYear(tgt.ym); render(); }
+        const t = cellOf(tgt.ym, tgt.k);
+        if (t) { ensureVisible(t); openEditor(t); }
+      }
     };
     $('#pSave').onclick = () => apply(false);
     $('#pCancel').onclick = closePop;
     if ($('#pFill')) $('#pFill').onclick = () => apply(true);
-    p.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(false); }));
+    if ($('#pPrev')) $('#pPrev').onclick = (e) => { e.preventDefault(); inp.value = prevV; inp.focus(); };
+    p.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); apply(false, e.shiftKey ? 'up' : 'down'); }
+      else if (e.key === 'Tab' && i.id === 'pVal') { e.preventDefault(); apply(false, e.shiftKey ? 'left' : 'right'); }
+    }));
   }
 
   // ---------------------------------------------------------------- plan vs actual

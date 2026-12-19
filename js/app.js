@@ -36,11 +36,18 @@
     }
     return d;
   }
-  function save(msg) {
+  function save(msg, opts = {}) {
     localStorage.setItem(KEY, JSON.stringify(data));
     calc = E.computeAll(data);
     render();
     if (msg) toast(msg);
+    if (!opts.noSync && window.Sync) Sync.markDirty();
+  }
+  // 云端数据到达（来自其他设备）
+  function setDataFromSync(d) {
+    closePop();
+    data = normalize(d); view.fy = null;
+    save('已载入云端最新账本', { noSync: true });
   }
   function toast(msg) {
     const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
@@ -369,7 +376,7 @@
     const nA = months.filter((ym) => !isFc(ym)).length;
     const field = (id, label, val, step) => `<div><label for="${id}">${label}</label><input id="${id}" type="number" step="${step || 1}" value="${val}"></div>`;
     app.innerHTML = `
-      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))">
         <div class="card"><h2>数据</h2>
           <p class="muted">${months.length ? `${ymLabel(months[0])} 〜 ${ymLabel(months[months.length - 1])}，共 ${months.length} 个月（实绩 ${nA} / 预测 ${months.length - nA}）。` : '暂无数据。'}
           数据只保存在<b>本浏览器</b>的 localStorage 中，不会上传到 GitHub 或任何服务器。换电脑/浏览器时请用导出/导入。</p>
@@ -386,6 +393,7 @@
             <li>点「导入 JSON」，选择生成的 <code>data/my-data.json</code></li>
           </ol>
         </div>
+        <div class="card" id="syncCard"></div>
         <div class="card"><h2>设置</h2>
           <div class="form-grid">
             ${field('sRet', 'NISA 预期月利率（%）', (s.monthlyReturn * 100).toFixed(2), 0.01)}
@@ -401,12 +409,14 @@
           <div class="row" style="margin-top:12px"><button class="btn primary" id="sSave">保存设置</button></div>
         </div>
       </div>`;
+    renderSyncCard();
     $('#dExport').onclick = exportJson;
     $('#dImport').onclick = () => $('#fileIn').click();
     $('#dCsv').onclick = exportCsv;
     $('#dReset').onclick = () => {
-      if (!confirm('确定清空本浏览器中的全部记账数据？此操作无法撤销（建议先导出 JSON）。')) return;
-      localStorage.removeItem(KEY); data = defaults(); save('已清空');
+      if (!confirm('确定清空本浏览器中的全部记账数据？此操作无法撤销（建议先导出 JSON）。\n（若已连接 GitHub 同步，会先断开连接，云端的账本不会被删除。）')) return;
+      Sync.disconnect();
+      localStorage.removeItem(KEY); data = defaults(); save('已清空', { noSync: true });
     };
     $('#sSave').onclick = () => {
       const g = (id) => parseFloat($('#' + id).value) || 0;
@@ -466,6 +476,48 @@
     d.months[E.ymAdd(thisYm, -2)].notes.master = '演示：旅行';
     return d;
   }
+
+  // ---------------------------------------------------------------- GitHub 同步
+  function renderSyncState(st) {
+    const el = $('#syncState');
+    const icon = { off: '○', ok: '●', busy: '◌', pending: '◐', err: '✕' }[st.state] || '○';
+    el.className = 'sync-state ' + st.state;
+    el.textContent = `${icon} ${st.state === 'off' ? '未同步（仅本机）' : st.msg}`;
+    el.title = st.msg;
+    if (view.tab === 'data' && $('#syncCard')) renderSyncCard();
+  }
+  function renderSyncCard() {
+    const card = $('#syncCard'); if (!card) return;
+    const c = Sync.cfg(), st = Sync.status(), on = Sync.enabled();
+    card.innerHTML = `<h2>GitHub 同步（多设备）</h2>
+      <p class="muted small" style="line-height:1.6">账本保存为私有仓库中的一个 JSON 文件，各设备打开页面、切回页面时自动拉取，修改后自动上传。
+      仓库必须是 <b>Private</b>（公开仓库会被拒绝）。令牌只保存在本浏览器，只发送给 api.github.com。</p>
+      ${on ? `<p>状态：<span class="sync-state ${st.state}">${esc(st.msg)}</span><br><span class="small muted">${esc(c.owner)}/${esc(c.repo)} · ${esc(c.path)} · 令牌 ${esc(c.token)}${c.lastSync ? ` · 上次同步 ${new Date(c.lastSync).toLocaleString()}` : ''}</span></p>
+        <div class="row"><button class="btn primary" id="syNow">立即同步</button><button class="btn danger" id="syOff">断开（本机）</button></div>`
+      : `<div class="form-grid">
+          <div><label for="syOwner">用户名</label><input id="syOwner" value="${esc(c.owner)}"></div>
+          <div><label for="syRepo">仓库</label><input id="syRepo" value="${esc(c.repo)}"></div>
+          <div><label for="syPath">文件</label><input id="syPath" value="${esc(c.path)}"></div>
+          <div><label for="syBranch">分支</label><input id="syBranch" value="${esc(c.branch)}"></div>
+        </div>
+        <label class="small muted" for="syToken" style="display:block;margin:10px 0 3px">令牌（Fine-grained personal access token，仅该仓库，Contents: Read and write）</label>
+        <input id="syToken" type="password" autocomplete="off" style="width:100%;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface)">
+        <p class="small muted">在 GitHub → Settings → Developer settings → Fine-grained tokens 生成。</p>
+        ${st.state === 'err' ? `<p class="down small">${esc(st.msg)}</p>` : ''}
+        <div class="row"><button class="btn primary" id="syOn">连接并同步</button></div>`}`;
+    if (on) {
+      $('#syNow').onclick = () => Sync.pull({ force: false });
+      $('#syOff').onclick = () => { if (confirm('断开后本机不再同步（云端数据保留，其他设备不受影响）。继续？')) Sync.disconnect(); };
+    } else {
+      $('#syOn').onclick = async () => {
+        const v = (id) => $('#' + id).value.trim();
+        if (!v('syToken')) { alert('请填写令牌'); return; }
+        try { await Sync.connect({ owner: v('syOwner'), repo: v('syRepo'), path: v('syPath') || 'data.json', branch: v('syBranch') || 'main', token: v('syToken') }); toast('已连接 GitHub 同步'); }
+        catch (e) { alert('连接失败：' + e.message); }
+      };
+    }
+  }
+  Sync.init({ getData: () => data, setData: setDataFromSync, onStatus: renderSyncState });
 
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (view.tab === 'dash') render(); }, 150); });
   render();

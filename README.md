@@ -13,7 +13,20 @@
   - 余额行（今月残り、Mizuho貯金、NISA元金/運用資産、胡）可填写**实际余额**，之后的月份从该值继续计算
   - 「NISA支出調整金入金」「NISA月利益」留空时自动计算（−(JCB+胡)、運用資産×月利）
 - **预实对比**：预测月转为实绩时，当时的预测值自动保存为「计划」，与实际录入值逐项对比。
-- **数据**：只保存在本浏览器（localStorage）。可导出/导入 JSON、导出 CSV。
+- **数据**：保存在本浏览器（localStorage），可导出/导入 JSON、导出 CSV。
+- **GitHub 同步（多设备）**：把账本保存为**私有**仓库中的 `data.json`。打开或切回页面时自动拉取，修改后约 1.5 秒自动上传。
+  两台设备同时修改时会询问保留哪一份（整份覆盖，不逐项合并）。公开仓库会被拒绝。
+
+## 设置同步
+
+1. 把数据仓库（如 `expense-tracker-data`）设为 **Private**：仓库 Settings → General → Danger Zone → Change visibility。
+2. 生成令牌：GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token
+   - Repository access: *Only select repositories* → 选数据仓库
+   - Permissions → Repository permissions → **Contents: Read and write**
+3. 在每台设备打开网页 →「数据与设置 → GitHub 同步」，填入令牌，点「连接并同步」。
+   第一台设备会把本机账本上传；之后的设备会载入云端账本。
+
+令牌只保存在该浏览器的 localStorage 中，只发送给 api.github.com。请勿在公用电脑上连接。
 
 ## 计算逻辑（对应 Excel）
 

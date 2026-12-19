@@ -188,8 +188,12 @@ select.btn { padding-right: 8px; }
 table.sheet { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 13px; }
 .sheet th, .sheet td { padding: 0 10px; border-bottom: 1px solid var(--line-soft); height: 30px; }
 .sheet thead th { position: sticky; top: 0; z-index: 3; background: var(--surface); font-weight: 600; border-bottom: 1px solid var(--line); height: 50px; font-size: 12.5px; color: var(--text-2); }
-.sheet .lab { position: sticky; left: 0; z-index: 2; background: var(--surface); min-width: 240px; max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
-.sheet thead .lab { z-index: 4; text-align: left; padding-left: 14px; }
+.sheet .lab { position: sticky; left: 0; z-index: 2; background: var(--surface); width: var(--labw, 260px); min-width: var(--labw, 260px); max-width: var(--labw, 260px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
+.sheet thead .lab { z-index: 4; text-align: left; padding-left: 14px; overflow: visible; }
+.sheet .colresize { position: absolute; top: 0; right: -4px; bottom: 0; width: 9px; cursor: col-resize; z-index: 5; touch-action: none; }
+.sheet .colresize::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 3px; border-radius: 2px; background: var(--line); transition: background .15s; }
+.sheet .colresize:hover::after, .sheet.resizing .colresize::after { background: var(--accent); top: 0; bottom: 0; }
+.sheet.resizing, .sheet.resizing * { cursor: col-resize !important; user-select: none; }
 .sheet td.v { min-width: 96px; cursor: cell; position: relative; }
 .sheet td.v.calc { color: var(--text); }
 .sheet .fc { background-color: var(--fc-bg); }

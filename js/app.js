@@ -348,12 +348,13 @@
         <span id="selInfo" class="muted small" style="margin-left:auto"></span>
         <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span style="color:var(--ov)">●</span> 余额实绩 · <i>斜体</i> 自动计算</div>
       </div>
-      <div class="tbl-wrap"><table class="sheet">
-        <thead><tr><th class="lab">项目</th>${head}<th class="yr">年度合计</th></tr></thead>
+      <div class="tbl-wrap"><table class="sheet" style="--labw:${ui.labW || 260}px">
+        <thead><tr><th class="lab">项目<span class="colresize" title="拖动调整宽度 · 双击自动适应"></span></th>${head}<th class="yr">年度合计</th></tr></thead>
         <tbody>${body}</tbody></table></div>
       </div>
       ${monthCards(layout)}`;
     $('#undoBtn').onclick = undo; $('#redoBtn').onclick = redo;
+    bindLabResize(app.querySelector('table.sheet'));
     bindMonthCards();
 
     $('#fyPrev').onclick = () => { view.fy = fys[fys.indexOf(fy) - 1]; render(); };
@@ -398,6 +399,38 @@
     }));
     app.querySelectorAll('button.mng').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, b.dataset.mng); }));
     app.querySelectorAll('button[data-new]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, b.dataset.new === 'cat' ? 'newcat' : 'newmethod'); }));
+  }
+
+  // 「项目」列宽度：拖动调整，双击自动适应最长的项目名；按设备保存
+  function bindLabResize(table) {
+    const h = table && table.querySelector('.colresize'); if (!h) return;
+    const clamp = (w) => Math.round(Math.max(120, Math.min(640, w)));
+    const setW = (w) => table.style.setProperty('--labw', clamp(w) + 'px');
+    h.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      h.setPointerCapture(e.pointerId);
+      const x0 = e.clientX, w0 = table.querySelector('thead .lab').getBoundingClientRect().width;
+      table.classList.add('resizing');
+      const move = (ev) => setW(w0 + ev.clientX - x0);
+      const up = (ev) => {
+        h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+        table.classList.remove('resizing');
+        ui.labW = clamp(w0 + ev.clientX - x0); saveUi();
+      };
+      h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+    });
+    h.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      // 先缩到最窄，让每个项目名都溢出，scrollWidth 即为完整宽度（含缩进和按钮）
+      setW(0);
+      table.querySelectorAll('tbody td.lab .mng').forEach((b) => { b.style.opacity = 1; });
+      let max = 0;
+      table.querySelectorAll('tbody td.lab').forEach((td) => { max = Math.max(max, td.scrollWidth); });
+      table.querySelectorAll('tbody td.lab .mng').forEach((b) => { b.style.opacity = ''; });
+      max += 4;
+      ui.labW = clamp(max); saveUi(); setW(ui.labW);
+      toast(`项目栏宽度：${ui.labW}px`);
+    });
   }
 
   function toggleStatus(ym) {

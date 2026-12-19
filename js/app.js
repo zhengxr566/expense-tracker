@@ -37,22 +37,44 @@
     }
     return d;
   }
+  // 撤销 / 重做：保存每次修改前的快照（只在本次打开页面期间有效）
+  let lastJson = JSON.stringify(data);
+  const undoStack = [], redoStack = [];
   function save(msg, opts = {}) {
-    localStorage.setItem(KEY, JSON.stringify(data));
+    const json = JSON.stringify(data);
+    if (!opts.noHistory && json !== lastJson) {
+      undoStack.push(lastJson); if (undoStack.length > 50) undoStack.shift();
+      redoStack.length = 0;
+    }
+    lastJson = json;
+    localStorage.setItem(KEY, json);
     calc = E.computeAll(data);
     render();
-    if (msg) toast(msg);
+    if (msg) toast(msg, opts.undoable ? { label: '撤销', fn: undo } : null);
     if (!opts.noSync && window.Sync) Sync.markDirty();
   }
+  function restore(json, msg) {
+    data = normalize(JSON.parse(json));
+    lastJson = json;
+    localStorage.setItem(KEY, json);
+    calc = E.computeAll(data);
+    render(); toast(msg);
+    if (window.Sync) Sync.markDirty();
+  }
+  function undo() { if (!undoStack.length) { toast('没有可撤销的操作'); return; } redoStack.push(lastJson); restore(undoStack.pop(), '已撤销'); }
+  function redo() { if (!redoStack.length) { toast('没有可重做的操作'); return; } undoStack.push(lastJson); restore(redoStack.pop(), '已重做'); }
   // 云端数据到达（来自其他设备）
   function setDataFromSync(d) {
     closePop();
     data = normalize(d); view.fy = null;
-    save('已载入云端最新账本', { noSync: true });
+    undoStack.length = 0; redoStack.length = 0;
+    save('已载入云端最新账本', { noSync: true, noHistory: true });
   }
-  function toast(msg) {
+  function toast(msg, action) {
+    document.querySelectorAll('.toast').forEach((x) => x.remove());
     const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
-    document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+    if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { t.remove(); action.fn(); }; t.appendChild(b); }
+    document.body.appendChild(t); setTimeout(() => t.remove(), action ? 5000 : 2200);
   }
   const isFc = (ym) => (data.months[ym] || {}).status === 'forecast';
   const monthsList = () => calc.months;
@@ -60,12 +82,17 @@
   const ensureMonth = (ym) => (data.months[ym] = data.months[ym] || { status: ym <= thisYm ? 'actual' : 'forecast', v: {}, notes: {} });
 
   // ---------------------------------------------------------------- tabs
-  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => { view.tab = b.dataset.tab; render(); }));
+  document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { view.tab = b.dataset.tab; render(); window.scrollTo(0, 0); }));
+  document.querySelectorAll('[data-qa]').forEach((b) => b.addEventListener('click', () => openQuickAdd()));
+  document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) { view.tab = g.dataset.go; render(); window.scrollTo(0, 0); } });
+  const isNarrow = () => window.matchMedia('(max-width: 700px)').matches;
+  const pageHead = (title, sub, actions = '') => `<div class="pagehead"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
 
   function render() {
     closePop();
+    inlineEd = null;
     const sy = window.scrollY;
-    document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === view.tab));
+    document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === view.tab));
     renderBanner();
     const app = $('#app');
     if (!monthsList().length && view.tab !== 'data') { app.innerHTML = emptyHtml(); bindEmpty(); return; }
@@ -93,7 +120,7 @@
 
   // ---------------------------------------------------------------- empty
   function emptyHtml() {
-    return `<div class="card empty"><h2>还没有数据</h2>
+    return `${pageHead('欢迎', '')}<div class="card empty"><h2>还没有数据</h2>
       <p>导入由 <code>tools/build_data.js</code> 从 记账.xlsx 生成的 <code>my-data.json</code>，或从当前月开始一份空白账本。数据只保存在本浏览器中，不会上传。</p>
       <div class="row" style="justify-content:center">
         <button class="btn primary" id="eImport">导入 JSON</button>
@@ -140,7 +167,7 @@
     const bm = months.slice(Math.max(0, ci - 11), ci + 7);
 
     app.innerHTML = `
-      <h2>${ymLabel(cur)} 时点（最新实绩月）</h2>
+      ${pageHead('概览', `最新实绩月：${ymLabel(cur)}`, '<button class="btn" data-go="table">打开月度表 →</button>')}
       <div class="grid kpis">
         ${kpi('SUM（残り＋貯金＋NISA元金）', r.total, null, pr ? r.total - pr.total : null)}
         ${kpi('今月残り（ゆうちょ）', r.remain, t.remain, pr ? r.remain - pr.remain : null)}
@@ -267,17 +294,17 @@
           if (!has && row.auto) kls += ' auto';
           if (m.plan && has && m.plan[row.i] === m.v[row.i] && m.v[row.i] !== 0 && m.status === 'actual') kls += ' from-plan';
           note = m.notes[row.i];
-          attrs = `data-ym="${ym}" data-k="${row.i}"`;
+          attrs = `data-ym="${ym}" data-k="${row.i}" data-raw="${has ? m.v[row.i] : ''}"`;
         } else {
           val = r[row.c];
           const isCatRow = row.c && row.c.startsWith('c:');
           if (isCatRow) { const tip = catTip(r, row.cat); if (tip) note = tip; }
           if (row.ov) {
             kls += ' ovable';
-            attrs = `data-ym="${ym}" data-k="${row.ov}" data-calc="${row.c}"`;
+            attrs = `data-ym="${ym}" data-k="${row.ov}" data-calc="${row.c}" data-raw="${Math.round(val * 100) / 100}"`;
             if (typeof m.v[row.ov] === 'number') kls += ' ov';
             note = m.notes[row.ov];
-          } else kls += ' calc';
+          } else { kls += ' calc'; attrs = `data-ym="${ym}" data-raw="${Math.round(val * 100) / 100}"`; }
         }
         if (note && !(row.c && row.c.startsWith('c:'))) kls += ' has-note';
         if (val < 0) kls += ' neg';
@@ -303,28 +330,31 @@
       const mng = manageSpec(row);
       const mbtn = mng ? `<button class="mng" data-mng="${esc(mng)}" title="编辑 / 移动 / 删除">✎</button>` : '';
       const shown = row.method && row.i && row.i.startsWith('a:') ? esc(label.replace(/^→ /, '')) : esc(label);
-      return `<tr class="${cls}"><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''} ${isParent ? 'tg' : ''}" ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''} title="${esc(label)}${isParent ? '（点击折叠/展开）' : ''}">${tri}${row.method && row.i && row.i.startsWith('a:') ? '<span class="arrow">→</span>' : ''}${shown}${badge}${mbtn}</td>${cells}${yrCell}</tr>`;
+      return `<tr class="${cls}" data-rk="${esc(rowKey(row))}"><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''} ${isParent ? 'tg' : ''}" ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''} title="${esc(label)}${isParent ? '（点击折叠/展开）' : ''}">${tri}${row.method && row.i && row.i.startsWith('a:') ? '<span class="arrow">→</span>' : ''}${shown}${badge}${mbtn}</td>${cells}${yrCell}</tr>`;
     }).join('');
 
     app.innerHTML = `
+      <div class="desk-only">
+      ${pageHead('月度表', '单击选中 · 直接输入数字修改 · 双击查看详情与备注', `
+        <button class="btn icon" id="undoBtn" title="撤销 (Ctrl+Z)" ${undoStack.length ? '' : 'disabled'}>↶</button>
+        <button class="btn icon" id="redoBtn" title="重做 (Ctrl+Y)" ${redoStack.length ? '' : 'disabled'}>↷</button>
+        <button class="btn" id="addFc">＋ 延长预测 12 个月</button>`)}
       <div class="toolbar">
-        <button class="btn" id="fyPrev" ${fys.indexOf(fy) <= 0 ? 'disabled' : ''}>◀</button>
-        <div class="fy">${fy}年度</div>
-        <button class="btn" id="fyNext" ${fys.indexOf(fy) >= fys.length - 1 ? 'disabled' : ''}>▶</button>
-        <select id="fySel" class="btn">${fys.map((y) => `<option value="${y}" ${y === fy ? 'selected' : ''}>${y}年度</option>`).join('')}</select>
-        <span class="row" style="margin-left:8px">
-          <button class="btn small" id="expAll">全部展开</button>
-          <button class="btn small" id="colAll">全部折叠</button>
-          <label class="small chk"><input type="checkbox" id="hideEmpty" ${ui.hideEmpty ? 'checked' : ''}> 隐藏空行</label>
-        </span>
-        <span style="margin-left:auto" class="row">
-          <button class="btn" id="addFc">＋ 延长预测 12 个月</button>
-        </span>
-        <div class="muted small help">点击数字编辑（<kbd>Enter</kbd> 保存并到下一行 · <kbd>Tab</kbd> 到下个月 · <kbd>Esc</kbd> 取消）· 点击 ▾ 折叠 · 点击月份切换实绩/预测 · <span style="color:var(--ov)">●</span> 余额实绩值 · <i>斜体</i> 自动计算</div>
+        <button class="btn icon" id="fyPrev" ${fys.indexOf(fy) <= 0 ? 'disabled' : ''}>‹</button>
+        <select id="fySel" class="btn">${fys.map((y) => `<option value="${y}" ${y === fy ? 'selected' : ''}>${y}年度（${y}.4〜${y + 1}.3）</option>`).join('')}</select>
+        <button class="btn icon" id="fyNext" ${fys.indexOf(fy) >= fys.length - 1 ? 'disabled' : ''}>›</button>
+        <span class="seg" style="margin-left:8px"><button id="expAll">全部展开</button><button id="colAll">全部折叠</button></span>
+        <label class="chk"><input type="checkbox" id="hideEmpty" ${ui.hideEmpty ? 'checked' : ''}> 隐藏空行</label>
+        <span id="selInfo" class="muted small" style="margin-left:auto"></span>
+        <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span style="color:var(--ov)">●</span> 余额实绩 · <i>斜体</i> 自动计算</div>
       </div>
       <div class="tbl-wrap"><table class="sheet">
         <thead><tr><th class="lab">项目</th>${head}<th class="yr">年度合计</th></tr></thead>
-        <tbody>${body}</tbody></table></div>`;
+        <tbody>${body}</tbody></table></div>
+      </div>
+      ${monthCards(layout)}`;
+    $('#undoBtn').onclick = undo; $('#redoBtn').onclick = redo;
+    bindMonthCards();
 
     $('#fyPrev').onclick = () => { view.fy = fys[fys.indexOf(fy) - 1]; render(); };
     $('#fyNext').onclick = () => { view.fy = fys[fys.indexOf(fy) + 1]; render(); };
@@ -352,7 +382,12 @@
     }
     wrap.addEventListener('scroll', () => { view.scroll = { fy, top: wrap.scrollTop, left: wrap.scrollLeft }; if (editing) positionPop(); });
     app.querySelectorAll('th.colhead[data-ym]').forEach((th) => th.addEventListener('click', () => toggleStatus(th.dataset.ym)));
-    app.querySelectorAll('td.v[data-k]').forEach((td) => td.addEventListener('click', () => openEditor(td)));
+    // Excel 式：单击选中，双击打开详情编辑
+    app.querySelectorAll('.sheet td.v').forEach((td) => {
+      td.addEventListener('mousedown', (e) => { if (e.target.closest('input')) return; e.preventDefault(); selectCell(td, e.shiftKey); });
+      td.addEventListener('dblclick', () => { if (td.dataset.k) openEditor(td); });
+    });
+    paintSel();
     app.querySelectorAll('select.addSel').forEach((sel) => sel.addEventListener('change', () => {
       if (!sel.value) return;
       const m = data.settings.methods.find((x) => x.id === sel.dataset.m);
@@ -613,12 +648,7 @@
     positionPop();
     const inp = $('#pVal'); inp.focus({ preventScroll: true }); inp.select();
 
-    const parse = () => {
-      const s = inp.value.replace(/[,，¥円\s]/g, '').replace(/[−ー]/g, '-');
-      if (s === '') return null;
-      if (!/^[-+*/().\d]+$/.test(s)) return NaN;
-      try { const v = Function(`"use strict";return (${s})`)(); return isFinite(v) ? Math.round(v * 100) / 100 : NaN; } catch (e) { return NaN; }
-    };
+    const parse = () => parseNum(inp.value);
     // 下一个要编辑的单元格（在保存、重绘之前从当前表格算出）
     const target = (dir) => {
       if (!dir) return null;
@@ -661,10 +691,327 @@
   }
 
   // ---------------------------------------------------------------- plan vs actual
+  // ================================================================ Excel 式表格操作
+  const parseNum = (str) => {
+    const s = String(str).replace(/^=/, '').replace(/[,，¥円\s]/g, '').replace(/[−ー－]/g, '-').replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
+    if (s === '') return null;
+    if (!/^[-+*/().\d]+$/.test(s)) return NaN;
+    try { const v = Function(`"use strict";return (${s})`)(); return isFinite(v) ? Math.round(v * 100) / 100 : NaN; } catch (e) { return NaN; }
+  };
+  let sel = null;   // { a:{rk,ym}, f:{rk,ym} } — 以行键 + 月份记录，重绘后仍然有效
+  let inlineEd = null;
+  const gridRows = () => [...document.querySelectorAll('.sheet tbody tr[data-rk]')].filter((tr) => tr.querySelector('td.v'));
+  const gridCols = () => [...document.querySelectorAll('.sheet thead th.colhead[data-ym]')].map((th) => th.dataset.ym);
+  const cellAt = (rk, ym) => document.querySelector(`.sheet tr[data-rk="${CSS.escape(rk)}"] td.v[data-ym="${ym}"]`);
+  const posOf = (td) => ({ rk: td.closest('tr').dataset.rk, ym: td.dataset.ym });
+  function selRange() {
+    if (!sel) return null;
+    const rows = gridRows().map((tr) => tr.dataset.rk), cols = gridCols();
+    const r1 = rows.indexOf(sel.a.rk), r2 = rows.indexOf(sel.f.rk), c1 = cols.indexOf(sel.a.ym), c2 = cols.indexOf(sel.f.ym);
+    if (r2 < 0 || c2 < 0) return null;
+    const ra = r1 < 0 ? r2 : r1, ca = c1 < 0 ? c2 : c1;
+    return { rows: rows.slice(Math.min(ra, r2), Math.max(ra, r2) + 1), cols: cols.slice(Math.min(ca, c2), Math.max(ca, c2) + 1) };
+  }
+  function selCells() { const g = selRange(); if (!g) return []; const out = []; g.rows.forEach((rk) => g.cols.forEach((ym) => { const td = cellAt(rk, ym); if (td) out.push(td); })); return out; }
+  function paintSel() {
+    document.querySelectorAll('.sheet td.sel, .sheet td.insel').forEach((td) => td.classList.remove('sel', 'insel'));
+    const info = $('#selInfo');
+    if (!sel) { if (info) info.textContent = ''; return; }
+    const cells = selCells();
+    cells.forEach((td) => td.classList.add('insel'));
+    const f = cellAt(sel.f.rk, sel.f.ym); if (f) f.classList.add('sel');
+    if (info) {
+      const nums = cells.map((td) => parseFloat(td.dataset.raw)).filter((x) => isFinite(x));
+      info.innerHTML = cells.length > 1 ? `已选 ${cells.length} 格 · 合计 <b class="num">${plain(nums.reduce((a, b) => a + b, 0))}</b>` : '';
+    }
+  }
+  function selectCell(td, extend) {
+    if (inlineEd) commitInline();
+    const p = posOf(td);
+    sel = extend && sel ? { a: sel.a, f: p } : { a: p, f: p };
+    paintSel();
+    const wrap = $('.tbl-wrap'); if (wrap) wrap.focus({ preventScroll: true });
+  }
+  function moveSel(dr, dc, extend, jump) {
+    if (!sel) return;
+    const rows = gridRows().map((tr) => tr.dataset.rk), cols = gridCols();
+    let r = rows.indexOf(sel.f.rk), c = cols.indexOf(sel.f.ym);
+    if (r < 0) r = 0; if (c < 0) c = 0;
+    if (jump) { r = dr > 0 ? rows.length - 1 : dr < 0 ? 0 : r; c = dc > 0 ? cols.length - 1 : dc < 0 ? 0 : c; }
+    else { r += dr; c += dc; }
+    // 横向越过年度边界 → 切换年度
+    if (!extend && (c >= cols.length || c < 0)) {
+      const ny = E.ymAdd(sel.f.ym, dc > 0 ? 1 : -1);
+      if (!data.months[ny]) return;
+      sel = { a: { rk: sel.f.rk, ym: ny }, f: { rk: sel.f.rk, ym: ny } };
+      view.fy = E.fiscalYear(ny); view.scroll = null; render();
+      const t = cellAt(sel.f.rk, ny); if (t) ensureVisible(t);
+      return;
+    }
+    r = Math.max(0, Math.min(rows.length - 1, r)); c = Math.max(0, Math.min(cols.length - 1, c));
+    const p = { rk: rows[r], ym: cols[c] };
+    sel = extend ? { a: sel.a, f: p } : { a: p, f: p };
+    paintSel();
+    const t = cellAt(p.rk, p.ym); if (t) ensureVisible(t);
+  }
+  const editableKey = (td) => td && td.dataset.k;
+  function writeCells(list, msg) {   // list: [{ym,k,v}]  v=null → 清除
+    let n = 0;
+    list.forEach(({ ym, k, v }) => {
+      const m = data.months[ym]; if (!m || !k) return;
+      if (v === null) { if (k in m.v) { delete m.v[k]; n++; } }
+      else if (m.v[k] !== v) { m.v[k] = v; n++; }
+    });
+    if (n) save(msg ? msg.replace('{n}', n) : null, { undoable: n > 1 });
+    return n;
+  }
+  function startInline(td, initial) {
+    if (!editableKey(td)) { toast(td.dataset.calc === undefined ? '这是自动计算的格子' : ''); return; }
+    closePop();
+    const ym = td.dataset.ym, k = td.dataset.k;
+    const m = data.months[ym];
+    const inp = document.createElement('input');
+    inp.className = 'cell-ed'; inp.inputMode = 'decimal'; inp.autocomplete = 'off';
+    inp.value = initial !== undefined ? initial : (typeof m.v[k] === 'number' ? m.v[k] : '');
+    td.appendChild(inp);
+    inlineEd = { td, inp, ym, k, rk: posOf(td).rk };
+    inp.focus({ preventScroll: true });
+    if (initial === undefined) inp.select(); else inp.setSelectionRange(inp.value.length, inp.value.length);
+    inp.addEventListener('keydown', (e) => {
+      const go = { Enter: [e.shiftKey ? -1 : 1, 0], Tab: [0, e.shiftKey ? -1 : 1] }[e.key];
+      if (go) { e.preventDefault(); e.stopPropagation(); if (commitInline()) moveSel(go[0], go[1], false); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelInline(); }
+      else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && initial !== undefined) { e.preventDefault(); e.stopPropagation(); if (commitInline()) moveSel(e.key === 'ArrowUp' ? -1 : 1, 0, false); }
+    });
+    inp.addEventListener('blur', () => { if (inlineEd && inlineEd.inp === inp) commitInline(); });
+  }
+  function cancelInline() { if (!inlineEd) return; const { inp } = inlineEd; inlineEd = null; inp.remove(); const w = $('.tbl-wrap'); if (w) w.focus({ preventScroll: true }); }
+  function commitInline() {
+    if (!inlineEd) return true;
+    const { inp, ym, k } = inlineEd;
+    const v = parseNum(inp.value);
+    if (Number.isNaN(v)) { inp.style.borderColor = 'var(--neg)'; toast('无法识别的数字或算式'); inp.focus(); return false; }
+    inlineEd = null;
+    const n = writeCells([{ ym, k, v }]);
+    if (!n) inp.remove();
+    flash(ym, k);
+    const w = $('.tbl-wrap'); if (w) w.focus({ preventScroll: true });
+    return true;
+  }
+  function copySel(e) {
+    const g = selRange(); if (!g) return false;
+    const tsv = g.rows.map((rk) => g.cols.map((ym) => { const td = cellAt(rk, ym); return td ? (td.dataset.raw ?? '') : ''; }).join('\t')).join('\n');
+    if (e && e.clipboardData) { e.clipboardData.setData('text/plain', tsv); e.preventDefault(); }
+    else if (navigator.clipboard) navigator.clipboard.writeText(tsv);
+    toast(`已复制 ${g.rows.length * g.cols.length} 格`);
+    return true;
+  }
+  function pasteText(text) {
+    if (!sel) return;
+    const g = selRange();
+    const grid = text.replace(/\r/g, '').replace(/\n$/, '').split('\n').map((l) => l.split('\t'));
+    const rows = gridRows().map((tr) => tr.dataset.rk), cols = gridCols();
+    const r0 = rows.indexOf(g.rows[0]), c0 = cols.indexOf(g.cols[0]);
+    // 单个值 + 多格选区 → 填满选区
+    const fill = grid.length === 1 && grid[0].length === 1 && (g.rows.length > 1 || g.cols.length > 1);
+    const list = []; let bad = 0;
+    const put = (rk, ym, raw) => {
+      const td = cellAt(rk, ym); if (!td || !td.dataset.k) return;
+      const v = parseNum(raw); if (Number.isNaN(v)) { bad++; return; }
+      list.push({ ym, k: td.dataset.k, v });
+    };
+    if (fill) g.rows.forEach((rk) => g.cols.forEach((ym) => put(rk, ym, grid[0][0])));
+    else grid.forEach((line, i) => line.forEach((raw, j) => { if (rows[r0 + i] && cols[c0 + j]) put(rows[r0 + i], cols[c0 + j], raw); }));
+    const n = writeCells(list, '已粘贴 {n} 格');
+    if (!n) toast(bad ? '粘贴内容不是数字' : '没有可写入的格子（自动计算的格子不能粘贴）');
+  }
+  document.addEventListener('copy', (e) => { if (view.tab === 'table' && sel && !e.target.closest('input,textarea') && !isNarrow()) copySel(e); });
+  document.addEventListener('paste', (e) => {
+    if (view.tab !== 'table' || !sel || e.target.closest('input,textarea') || isNarrow() || !$('#pop').hidden) return;
+    e.preventDefault(); pasteText(e.clipboardData.getData('text/plain'));
+  });
+  document.addEventListener('keydown', (e) => {
+    const inField = e.target.closest('input,textarea,select');
+    const mod = e.ctrlKey || e.metaKey;
+    // 全局：撤销 / 重做 / 快速记账
+    if (!inField && mod && !e.altKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (!inField && mod && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+    if (!inField && !mod && !e.altKey && (e.key === 'n' || e.key === 'N') && $('#modal').hidden && $('#pop').hidden) { e.preventDefault(); openQuickAdd(); return; }
+    if (view.tab !== 'table' || isNarrow() || !sel || inField || inlineEd || !$('#pop').hidden || !$('#modal').hidden) return;
+    const f = cellAt(sel.f.rk, sel.f.ym);
+    const arrows = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+    if (arrows[e.key]) { e.preventDefault(); moveSel(...arrows[e.key], e.shiftKey, mod); return; }
+    if (e.key === 'Tab') { e.preventDefault(); moveSel(0, e.shiftKey ? -1 : 1, false); return; }
+    if (e.key === 'Enter' && e.altKey) { e.preventDefault(); if (f && f.dataset.k) { ensureVisible(f); openEditor(f); } return; }
+    if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); if (f) startInline(f); return; }
+    if (e.key === 'Escape') { sel = null; paintSel(); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      const list = selCells().filter((td) => td.dataset.k).map((td) => ({ ym: td.dataset.ym, k: td.dataset.k, v: null }));
+      if (!writeCells(list, '已清除 {n} 格')) toast('没有可清除的内容');
+      return;
+    }
+    if (mod && (e.key === 'a' || e.key === 'A')) {   // 全选当前年度
+      e.preventDefault(); const rows = gridRows(), cols = gridCols();
+      if (rows.length) { sel = { a: { rk: rows[0].dataset.rk, ym: cols[0] }, f: { rk: rows[rows.length - 1].dataset.rk, ym: cols[cols.length - 1] } }; paintSel(); }
+      return;
+    }
+    if (!mod && !e.altKey && e.key.length === 1 && /[0-9.\-+=０-９]/.test(e.key)) { e.preventDefault(); if (f) startInline(f, e.key); }
+  });
+
+  // ================================================================ 手机：按月卡片
+  function monthCards(layout) {
+    const months = monthsList();
+    let ym = view.mym && data.months[view.mym] ? view.mym : (data.months[thisYm] ? thisYm : lastActual());
+    if (E.fiscalYear(ym) !== view.fy) ym = months.find((x) => E.fiscalYear(x) === view.fy) || ym;
+    view.mym = ym;
+    const m = data.months[ym], r = calc.res[ym];
+    if (!m || !r) return '<div class="mmonth"></div>';
+    const fc = m.status === 'forecast';
+    const i = months.indexOf(ym);
+    const rowKey = (row) => 'r:' + (row.i || row.c || row.addRow || '');
+    let html = `<div class="mmonth">
+      <div class="mhead">
+        <button class="btn icon" data-mm="-1" ${i <= 0 ? 'disabled' : ''}>‹</button>
+        <div class="t"><b>${ymLabel(ym)}</b><span class="pill ${fc ? 'forecast' : 'actual'}" id="mStatus">${fc ? '预测' : '实绩'} ⇄</span></div>
+        <button class="btn icon" data-mm="1" ${i >= months.length - 1 ? 'disabled' : ''}>›</button>
+      </div>`;
+    let open = false, secCollapsed = false, hideBelow = null;
+    layout.forEach((row, idx) => {
+      if (row.h) {
+        if (open) html += '</div>';
+        const key = 's:' + row.h; secCollapsed = !!ui.collapsed[key]; hideBelow = null; open = true;
+        html += `<div class="msec"><div class="mh" data-tg="${esc(key)}"><span class="tri">${secCollapsed ? '▸' : '▾'}</span>${esc(row.h)}</div>`;
+        return;
+      }
+      if (secCollapsed || row.addRow || row.addCat || row.addMethod) return;
+      if (!open) { html += '<div class="msec">'; open = true; }
+      const lv = row.lvl || 0;
+      if (hideBelow !== null) { if (lv > hideBelow) return; hideBelow = null; }
+      const next = layout[idx + 1];
+      const isParent = !!(next && !next.h && !next.addRow && (next.lvl || 0) > lv);
+      const collapsed = isParent && !!ui.collapsed[rowKey(row)];
+      if (collapsed) hideBelow = lv;
+      let val, k = null;
+      if (row.i) { k = row.i; val = typeof m.v[k] === 'number' ? m.v[k] : row.auto ? r[row.auto] : 0; }
+      else { val = r[row.c]; if (row.ov) k = row.ov; }
+      if (ui.hideEmpty && !val && !isParent && !row.ov && !/bal|total/.test(row.cls || '')) return;
+      const label = esc((row.l || '').replace(/^→ /, '→ '));
+      const cls = ['mrow', lv ? 'l' + Math.min(lv, 3) : '', k ? 'v' : '', !val ? 'zero' : '', /strong|total|sum/.test(row.cls || '') ? 'strong' : '', isParent ? 'tgr' : '', collapsed ? 'closed' : ''].join(' ');
+      html += `<div class="${cls}" ${k ? `data-mk="${esc(k)}"` : ''} ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''}><span class="ml">${label}</span><span class="mv ${val < 0 ? 'down' : ''}">${val ? plain(val) : '–'}</span></div>`;
+    });
+    if (open) html += '</div>';
+    return html + `<label class="chk" style="margin:4px 4px 12px"><input type="checkbox" id="mHide" ${ui.hideEmpty ? 'checked' : ''}> 隐藏为 0 的项目</label>
+      <p class="muted small" style="margin:0 4px">新增/移动支出项目请在电脑上操作，或在「设置」中管理分类。</p></div>`;
+  }
+  function bindMonthCards() {
+    const root = $('.mmonth'); if (!root) return;
+    root.querySelectorAll('[data-mm]').forEach((b) => b.addEventListener('click', () => {
+      const months = monthsList(); const ny = months[months.indexOf(view.mym) + +b.dataset.mm];
+      if (!ny) return; view.mym = ny; view.fy = E.fiscalYear(ny); render(); window.scrollTo(0, 0);
+    }));
+    const st = $('#mStatus'); if (st) st.addEventListener('click', () => toggleStatus(view.mym));
+    root.querySelectorAll('[data-tg]').forEach((el) => el.addEventListener('click', () => {
+      const k = el.dataset.tg; if (ui.collapsed[k]) delete ui.collapsed[k]; else ui.collapsed[k] = true; saveUi(); render();
+    }));
+    root.querySelectorAll('[data-mk]').forEach((el) => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const td = cellOf(view.mym, el.dataset.mk); if (td) openEditor(td);
+    }));
+    const h = $('#mHide'); if (h) h.onchange = () => { ui.hideEmpty = h.checked; saveUi(); render(); };
+  }
+
+  // ================================================================ 快速记账
+  function openQuickAdd() {
+    if (!monthsList().length) { toast('请先创建或导入账本'); return; }
+    closePop();
+    const S = data.settings;
+    const months = monthsList();
+    const defYm = data.months[thisYm] ? thisYm : lastActual();
+    const st = { ym: defYm, mid: (S.methods.find((x) => x.id === ui.qaMethod) || S.methods[0]).id, cid: ui.qaCat && S.cats.some((c) => c.id === ui.qaCat) ? ui.qaCat : (E.leafCats(S.cats)[0] || {}).id, addTotal: false };
+    const md = $('#modal');
+    const leafOpts = E.catTree(S.cats).map((t) => { const leaves = t.children.length ? t.children : [t];
+      return `<optgroup label="${esc(t.name)}">${leaves.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`; }).join('');
+    md.innerHTML = `<div class="box" role="dialog" aria-label="记一笔">
+      <h3>＋ 记一笔支出</h3>
+      <div class="two-col">
+        <div><label>月份</label><select id="qYm">${months.map((x) => `<option value="${x}" ${x === st.ym ? 'selected' : ''}>${ymLabel(x)}${isFc(x) ? '（预测）' : ''}</option>`).join('')}</select></div>
+        <div><label>分类</label><select id="qCat">${leafOpts}</select></div>
+      </div>
+      <label>支付方式</label>
+      <div class="chips" id="qM">${S.methods.map((m) => `<button type="button" class="chip" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div>
+      <label>金额（円，可输入算式）</label>
+      <input type="text" inputmode="decimal" class="big" id="qAmt" placeholder="0" autocomplete="off">
+      <label>备注（可选）</label>
+      <input type="text" id="qNote" placeholder="例：美容院" autocomplete="off">
+      <label class="chk" id="qTotWrap" style="margin-top:10px"><input type="checkbox" id="qTot"> <span id="qTotLbl"></span></label>
+      <div class="preview" id="qPrev"></div>
+      <div class="row"><button class="btn" id="qCancel">取消</button><button class="btn primary" id="qOk">记录 <kbd style="background:transparent;color:#fff;border-color:rgba(255,255,255,.4)">Enter</kbd></button></div>
+    </div>`;
+    md.hidden = false;
+    $('#qCat').value = st.cid;
+    const amt = $('#qAmt');
+    const upd = () => {
+      const m = S.methods.find((x) => x.id === st.mid);
+      md.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.id === st.mid));
+      const mo = data.months[st.ym], r = calc.res[st.ym];
+      const v = parseNum(amt.value);
+      const hasT = m.kind === 'total' && typeof mo.v['t:' + m.id] === 'number';
+      $('#qTotWrap').style.display = hasT ? '' : 'none';
+      $('#qTotLbl').textContent = `同时把账单总额加上这笔（当前 ${plain(mo.v['t:' + m.id] || 0)}）`;
+      const ak = `a:${m.id}:${st.cid}`;
+      const cur = mo.v[ak] || 0;
+      const cn = catName(st.cid);
+      let txt = `<b>${esc(m.name)} → ${esc(cn)}</b>：${plain(cur)} → <b>${v && !Number.isNaN(v) ? plain(cur + v) : '…'}</b>`;
+      if (m.kind === 'total') {
+        txt += hasT ? (st.addTotal ? `<br>账单总额 ${plain(mo.v['t:' + m.id])} → <b>${v ? plain(mo.v['t:' + m.id] + v) : '…'}</b>（支出增加）`
+          : `<br>账单总额不变，「${esc(catName(m.def))}」减少这笔（只是重新分类，总支出不变）`)
+          : '<br>账单总额 = 各分类合计（支出增加）';
+      } else txt += '<br>支出增加';
+      txt += `<br><span class="small">当前月支出合计 ${plain(r.spend)}</span>`;
+      $('#qPrev').innerHTML = txt;
+      amt.style.borderColor = Number.isNaN(v) ? 'var(--neg)' : '';
+    };
+    const close = () => { md.hidden = true; md.innerHTML = ''; };
+    md.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => { st.mid = c.dataset.id; upd(); amt.focus(); }));
+    $('#qYm').onchange = (e) => { st.ym = e.target.value; upd(); };
+    $('#qCat').onchange = (e) => { st.cid = e.target.value; upd(); };
+    $('#qTot').onchange = (e) => { st.addTotal = e.target.checked; upd(); };
+    amt.addEventListener('input', upd);
+    $('#qCancel').onclick = close;
+    md.onmousedown = (e) => { if (e.target === md) close(); };
+    const submit = () => {
+      const v = parseNum(amt.value);
+      if (v === null || Number.isNaN(v) || !v) { amt.style.borderColor = 'var(--neg)'; amt.focus(); return; }
+      const m = S.methods.find((x) => x.id === st.mid);
+      const mo = ensureMonth(st.ym);
+      const ak = `a:${m.id}:${st.cid}`;
+      if (!m.rows.includes(st.cid)) {
+        const order = S.cats.map((c) => c.id);
+        m.rows = [...m.rows, st.cid].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      }
+      mo.v[ak] = Math.round(((mo.v[ak] || 0) + v) * 100) / 100;
+      if (st.addTotal && typeof mo.v['t:' + m.id] === 'number') mo.v['t:' + m.id] += v;
+      const note = $('#qNote').value.trim();
+      if (note) mo.notes[ak] = [mo.notes[ak], `${note} ${plain(v)}`].filter(Boolean).join('；');
+      ui.qaMethod = m.id; ui.qaCat = st.cid; saveUi();
+      close();
+      save(`已记录：${ymLabel(st.ym)} ${m.name} → ${catName(st.cid)} ${plain(v)}`, { undoable: true });
+      if (view.tab === 'table') flash(st.ym, ak);
+    };
+    $('#qOk').onclick = submit;
+    md.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); submit(); }
+    });
+    upd();
+    setTimeout(() => amt.focus(), 30);
+  }
+
   function renderPlan(app) {
     const ms = monthsList().filter((ym) => !isFc(ym) && data.months[ym].plan);
     const keys = [['takehome', 'IBS 手取り', 1], ...E.catTree(data.settings.cats).map((t) => [`c:${t.id}`, t.name, -1]), ['spend', '支出合計', -1], ['saving', '貯蓄・投資', 0], ['remain', '今月残り（月末）', 1]];
-    let html = `<h2>预实对比</h2><p class="muted">月份从「预测」转为「实绩」时，系统会把当时的预测值保存为「计划」。这里对比计划与实际录入值。差额：<span class="up">绿色</span> = 对资金有利，<span class="down">红色</span> = 不利。</p>`;
+    let html = `${pageHead('预实对比', '计划（转为实绩时的预测值） vs 实际录入')}<p class="muted small">月份从「预测」转为「实绩」时，系统会把当时的预测值保存为「计划」。这里对比计划与实际录入值。差额：<span class="up">绿色</span> = 对资金有利，<span class="down">红色</span> = 不利。</p>`;
     if (!ms.length) {
       html += `<div class="card empty"><p>还没有带计划值的实绩月。<br>在「月度表」里点击某个<b>预测</b>月的表头把它转为实绩（或在月份到来时点击顶部提示），再录入实际金额即可在此对比。</p></div>`;
       app.innerHTML = html; return;
@@ -694,7 +1041,7 @@
     const months = monthsList();
     const nA = months.filter((ym) => !isFc(ym)).length;
     const field = (id, label, val, step) => `<div><label for="${id}">${label}</label><input id="${id}" type="number" step="${step || 1}" value="${val}"></div>`;
-    app.innerHTML = `
+    app.innerHTML = `${pageHead('数据与设置', '导入导出、同步、分类与支付方式、目标')}
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))">
         <div class="card"><h2>数据</h2>
           <p class="muted">${months.length ? `${ymLabel(months[0])} 〜 ${ymLabel(months[months.length - 1])}，共 ${months.length} 个月（实绩 ${nA} / 预测 ${months.length - nA}）。` : '暂无数据。'}

@@ -19,7 +19,7 @@
   const saveUi = () => localStorage.setItem(UIKEY, JSON.stringify(ui));
 
   function defaults() {
-    return { app: 'expense-tracker', version: 2, settings: E.defaultSettings(), months: {} };
+    return { app: 'expense-tracker', version: 3, settings: E.defaultSettings(), months: {} };
   }
   function load() {
     try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.months) return normalize(d); } catch (e) { /* ignore */ }
@@ -29,7 +29,7 @@
     E.migrate(d);   // v1（Excel 行结构）→ v2（支付方式 × 分类）
     const base = defaults();
     d.settings = { ...base.settings, ...(d.settings || {}), targets: { ...base.settings.targets, ...((d.settings || {}).targets || {}) } };
-    d.settings.methods.forEach((m) => { m.rows = m.rows || []; });
+    d.settings.methods.forEach((m) => { m.items = m.items || []; });
     for (const ym in d.months) {
       const m = d.months[ym];
       m.v = m.v || {}; m.notes = m.notes || {};
@@ -272,9 +272,7 @@
       }
       if (row.addRow) {
         const m = S.methods.find((x) => x.id === row.addRow);
-        return `<tr class="add"><td class="lab lvl1"><select class="addSel" data-m="${m.id}"><option value="">＋ 添加支出项目…</option>
-          <option value="__item">＋ 新建支出项目（如 fit365）…</option>${itemOptions('', m.rows)}${
-          leafOptions('', m.rows)}<option value="__new">＋ 新建分类…</option></select></td>${cols.map(() => '<td></td>').join('')}<td class="yr"></td></tr>`;
+        return `<tr class="add"><td class="lab lvl1"><button class="link addbtn" data-newitem="${m.id}">＋ 添加项目</button></td>${cols.map(() => '<td></td>').join('')}<td class="yr"></td></tr>`;
       }
       const label = row.l;
       const cls = `${row.cls || ''}`;
@@ -321,7 +319,7 @@
       // 支付方式下的行：标出所属大分類
       let badge = '';
       if (row.method && row.cat && (row.i || row.remOf)) {
-        const anc = E.catPath(S.cats, row.cat).slice(0, row.item ? undefined : -1);
+        const anc = E.catPath(S.cats, row.cat);
         if (anc.length) badge = `<span class="catbadge" title="${esc(anc.map((x) => x.name).join(' › '))}">${esc(anc.map((x) => x.name).join(' › '))}</span>`;
       }
       const mng = manageSpec(row);
@@ -389,14 +387,7 @@
       td.addEventListener('dblclick', () => { if (td.dataset.k) openEditor(td); });
     });
     paintSel();
-    app.querySelectorAll('select.addSel').forEach((sel) => sel.addEventListener('change', () => {
-      if (!sel.value) return;
-      const m = data.settings.methods.find((x) => x.id === sel.dataset.m);
-      if (sel.value === '__new') { sel.value = ''; openManage(sel, 'newcat:' + m.id); return; }
-      if (sel.value === '__item') { sel.value = ''; openManage(sel, 'newitem:' + m.id); return; }
-      m.rows = [...m.rows, sel.value];
-      save(`已添加：${m.name} → ${refName(sel.value)}`, { undoable: true });
-    }));
+    app.querySelectorAll('button[data-newitem]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, 'newitem:' + b.dataset.newitem); }));
     app.querySelectorAll('button.mng').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, b.dataset.mng); }));
     app.querySelectorAll('button[data-new]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, b.dataset.new === 'cat' ? 'newcat' : 'newmethod'); }));
   }
@@ -458,93 +449,87 @@
     save(`已按 ${ymLabel(last)} 的数值追加 12 个月预测`);
   }
 
-  // ---------------------------------------------------------------- 在月度表中管理分类 / 支付方式 / 支出项目
-  // 可拖动的行：分类、支付方式（合计行）、支付方式下的分类行
+  // ---------------------------------------------------------------- 分类 / 支付方式 / 项目 的管理
+  // 结构：金额只记在「支付方式 → 项目」上（如 イオンVISA → fit365）；每个项目归入一个分类。
+  // 分类只是汇总用的分组：任意多级、任何一级都可以被项目归入；上级合计 = 自己 + 所有下级。
+  // 所以改分类（改名、移动、合并、删除）永远不会移动或丢失金额。
   function dragSpecOf(row) {
     if (row.c && row.c.startsWith('c:')) return 'cat:' + row.cat;
     if (row.method && ((row.i || '').startsWith('t:') || (row.c || '').startsWith('m:'))) return 'method:' + row.method;
-    if (row.i && row.i.startsWith('a:')) return 'alloc:' + row.method + ':' + row.rid;
+    if (row.item) return 'item:' + row.method + ':' + row.item;
     return '';
   }
   function manageSpec(row) {
     if (row.c && row.c.startsWith('c:')) return 'cat:' + row.cat;
-    if (row.i && row.i.startsWith('a:')) return 'alloc:' + row.i;
+    if (row.item) return 'item:' + row.method + ':' + row.item;
     if (row.method && ((row.i || '').startsWith('t:') || (row.c || '').startsWith('m:'))) return 'method:' + row.method;
     if (row.remOf) return 'method:' + row.remOf;
     if (row.lk) return 'label:' + row.lk;
     return '';
   }
   const S_ = () => data.settings;
-  const catName = (id) => (S_().cats.find((c) => c.id === id) || {}).name || id;
+  const catName = (id) => (S_().cats.find((c) => c.id === id) || {}).name || '（已删除的分类）';
+  const catPathName = (id) => E.catPath(S_().cats, id).map((x) => x.name).join(' › ') || '（已删除的分类）';
+  const methOf = (mid) => S_().methods.find((x) => x.id === mid);
+  const itemOf = (mid, id) => E.itemOf(S_(), mid, id);
   const monthsUsing = (pred) => Object.values(data.months).filter((m) => [m.v, m.plan || {}].some((v) => Object.keys(v).some((k) => pred(k) && v[k]))).length;
   const catIdsUnder = (id) => E.catDesc(S_().cats, id);
-  const refName = (id) => E.refName(S_(), id);
-  const itemsOf = () => (S_().items = S_().items || []);
-  // 支出项目的 <option>（显示归入的分类）
-  function itemOptions(sel, exclude = []) {
-    const its = itemsOf().filter((i) => !exclude.includes(i.id));
-    if (!its.length) return '';
-    return `<optgroup label="支出项目">${its.map((i) => `<option value="${i.id}" ${i.id === sel ? 'selected' : ''}>${esc(i.name)}（${esc(E.catPath(S_().cats, i.cat).map((x) => x.name).join(' › '))}）</option>`).join('')}</optgroup>`;
-  }
-  // 分类不再被引用（没有金额、没有下级、不是余额归入、没有行或项目指向）
-  function catUnused(id) {
-    const S = S_();
-    return !catUseCount(id) && !E.catNode(S.cats, id)?.children.length && !S.methods.some((m) => m.def === id || m.rows.includes(id)) && !itemsOf().some((i) => i.cat === id);
-  }
-  // 有金额的月份数（该分类及其下级，包括归入这些分类的支出项目）
-  const catUseCount = (id) => { const ids = catIdsUnder(id); return monthsUsing((k) => k.startsWith('a:') && ids.includes(E.refCat(S_(), k.split(':')[2]))); };
-  // 最下级分类的 <option>，按顶级分组，名称显示相对路径（食費 › 外食）
-  function leafOptions(sel, exclude = []) {
-    const cats = S_().cats;
-    return E.catTree(cats).map((t) => {
-      const ls = E.leafCats(cats).filter((c) => E.catTop(cats, c.id) === t.id && !exclude.includes(c.id));
-      if (!ls.length) return '';
-      return `<optgroup label="${esc(t.name)}">${ls.map((c) => {
-        const rel = E.catPath(cats, c.id).slice(1).map((x) => x.name).join(' › ') || c.name;
-        return `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(rel)}</option>`; }).join('')}</optgroup>`;
-    }).join('');
-  }
-  // 上级分类选择：所有分类（排除自身及下级），缩进显示
+  // 归入某分类（含下级）的项目 / 余额
+  const catItems = (id) => { const ids = catIdsUnder(id); return S_().methods.flatMap((m) => (m.items || []).filter((it) => ids.includes(it.cat)).map((it) => ({ m, it }))); };
+  const catDefs = (id) => { const ids = catIdsUnder(id); return S_().methods.filter((m) => m.kind === 'total' && ids.includes(m.def)); };
+  // 分类选择：所有分类按层级缩进，任何一级都可以选
+  const catOptions = (sel, excludeIds = []) => E.catFlat(S_().cats).filter((n) => !excludeIds.includes(n.id))
+    .map((n) => `<option value="${n.id}" ${n.id === sel ? 'selected' : ''}>${'　'.repeat(n.depth)}${esc(n.name)}</option>`).join('');
+  const catSelect = (id, sel, opts = {}) => `<select id="${id}" class="in">${catOptions(sel, opts.exclude || [])}${opts.allowNew ? '<option value="__new">＋ 新建分类…</option>' : ''}</select>`;
   const parentSelect = (id, sel, selfId, topLabel = '（顶级分类）') => `<select id="${id}" class="in"><option value="">${topLabel}</option>${
-    E.catFlat(S_().cats).filter((n) => !selfId || !E.catDesc(S_().cats, selfId).includes(n.id))
-      .map((n) => `<option value="${n.id}" ${n.id === sel ? 'selected' : ''}>${'　'.repeat(n.depth)}${esc(n.name)}</option>`).join('')}</select>`;
-  // 结构变化后：支付方式下指向「有下级的分类」的行/金额 → 移到其第一个最下级分类；余额归入同理
-  function fixCatRefs() {
-    const S = S_();
-    const leaves = new Set(E.leafCats(S.cats).map((c) => c.id));
-    const exists = new Set(S.cats.map((c) => c.id));
-    itemsOf().forEach((it) => { if (!leaves.has(it.cat)) it.cat = (exists.has(it.cat) && E.firstLeaf(S.cats, it.cat)) || [...leaves][0]; });
-    S.methods.forEach((m) => {
-      const pre = `a:${m.id}:`;
-      const used = new Set(m.rows);
-      for (const ym in data.months) { const mm = data.months[ym]; [mm.v, mm.plan].forEach((v) => { if (v) for (const k in v) if (k.startsWith(pre)) used.add(k.slice(pre.length)); }); }
-      used.forEach((cid) => { if (exists.has(cid) && !leaves.has(cid)) moveAlloc(m.id, cid, E.firstLeaf(S.cats, cid)); });
-      if (!leaves.has(m.def)) m.def = (exists.has(m.def) && E.firstLeaf(S.cats, m.def)) || [...leaves][0];
+    catOptions(sel, selfId ? catIdsUnder(selfId) : [])}</select>`;
+  // 「新建分类」嵌在分类选择里：选 ＋ 新建分类… 时显示名称和上级
+  const newCatFields = (p) => `<div id="${p}Box" class="newcat" hidden><input type="text" id="${p}Name" placeholder="新分类名称，例：健身美容" autocomplete="off">
+      <span class="small muted">放在</span>${parentSelect(p + 'Par', '', null)}</div>`;
+  function bindNewCat(selId, p, defParent) {
+    const sel = $('#' + selId);
+    sel.addEventListener('change', () => {
+      const on = sel.value === '__new'; $('#' + p + 'Box').hidden = !on;
+      if (on) { if (defParent) $('#' + p + 'Par').value = defParent(); $('#' + p + 'Name').focus(); }
     });
+    // 保存时：需要的话先建分类，返回分类 id（名称为空则返回 null）
+    return () => {
+      if (sel.value !== '__new') return sel.value;
+      const name = $('#' + p + 'Name').value.trim();
+      if (!name) { $('#' + p + 'Name').focus(); return null; }
+      return addCat(name, $('#' + p + 'Par').value || null);
+    };
   }
-  // 分类 c 将变为有下级的分类，且已有金额 → 询问
-  const confirmNest = (pid, childName) => {
-    const S = S_();
-    if (!pid || E.catNode(S.cats, pid)?.children.length) return true;
-    const n = monthsUsing((k) => k.startsWith('a:') && k.split(':')[2] === pid);
-    const isDef = S.methods.some((m) => m.def === pid);
-    if (!n && !isDef) return true;
-    return confirm(`「${catName(pid)}」${n ? `在 ${n} 个月份有金额` : '是余额归入分类'}。加入下级分类后，这些金额会归入「${childName}」。继续？`);
-  };
-  // 拖动排序：分类（前/后/放入里面）、支付方式（前/后）、支付方式下的行（前/后）
+  function addCat(name, parent) {
+    const id = newId();
+    S_().cats.push({ id, name, parent: parent || null });   // 同级顺序 = 数组顺序 → 放在最后
+    return id;
+  }
+  // 删除分类（及其下级）：里面的项目和余额改为归入 to
+  function deleteCat(id, to) {
+    const S = S_(), ids = catIdsUnder(id);
+    S.cats = S.cats.filter((c) => !ids.includes(c.id));
+    S.methods.forEach((m) => { (m.items || []).forEach((it) => { if (ids.includes(it.cat)) it.cat = to; }); if (ids.includes(m.def)) m.def = to; });
+  }
+  // 删除后的默认去处：上级，否则第一个其他顶级分类
+  const catFallback = (id) => { const c = S_().cats.find((x) => x.id === id); return (c && c.parent) || (E.catTree(S_().cats).find((t) => t.id !== id) || {}).id || null; };
+  function addItem(mid, name, cat) { const id = newId(); methOf(mid).items.push({ id, name, cat }); return id; }
+  function deleteItem(mid, id) {
+    const key = `a:${mid}:${id}`;
+    for (const ym in data.months) { const mm = data.months[ym]; [mm.v, mm.plan].forEach((v) => { if (v) delete v[key]; }); delete mm.notes[key]; }
+    const m = methOf(mid); m.items = m.items.filter((x) => x.id !== id);
+  }
+  // 拖动排序：分类（前/后/放入里面）、支付方式（前/后）、同一支付方式下的项目（前/后）
   function moveCat(id, targetId, pos) {
     const S = S_();
-    if (id === targetId || E.catDesc(S.cats, id).includes(targetId)) { toast('不能放到自己的下级里'); return false; }
+    if (id === targetId || catIdsUnder(id).includes(targetId)) { toast('不能放到自己的下级里'); return false; }
     const c = S.cats.find((x) => x.id === id), t = S.cats.find((x) => x.id === targetId);
     if (!c || !t) return false;
-    const np = pos === 'inside' ? t.id : (t.parent || null);
-    if (pos === 'inside' && !confirmNest(t.id, c.name)) return false;
     const cats = S.cats.filter((x) => x.id !== id);
-    c.parent = np;
+    c.parent = pos === 'inside' ? t.id : (t.parent || null);
     if (pos === 'inside') cats.push(c);
     else cats.splice(cats.indexOf(t) + (pos === 'after' ? 1 : 0), 0, c);
     S.cats = cats;
-    fixCatRefs();
     return true;
   }
   function moveListItem(list, id, targetId, pos, key = (x) => x) {
@@ -559,16 +544,16 @@
     const S = S_();
     if (dt === 'cat' && pt === 'cat') { if (moveCat(da[0], pa[0], pos)) save(pos === 'inside' ? `「${catName(da[0])}」已放到「${catName(pa[0])}」下` : '分类顺序已更新', { undoable: true }); }
     else if (dt === 'method' && pt === 'method') { S.methods = moveListItem(S.methods, da[0], pa[0], pos, (m) => m.id); save('支付方式顺序已更新', { undoable: true }); }
-    else if (dt === 'alloc' && pt === 'alloc' && da[0] === pa[0]) {
-      const m = S.methods.find((x) => x.id === da[0]); m.rows = moveListItem(m.rows, da[1], pa[1], pos); save('顺序已更新', { undoable: true });
+    else if (dt === 'item' && pt === 'item' && da[0] === pa[0]) {
+      const m = methOf(da[0]); m.items = moveListItem(m.items, da[1], pa[1], pos, (x) => x.id); save('顺序已更新', { undoable: true });
     }
   }
   const dropOk = (drag, drop) => {
     if (!drag || !drop || drag === drop) return false;
     const [dt, d1] = drag.split(':'), [pt, p1] = drop.split(':');
     if (dt !== pt) return false;
-    if (dt === 'cat') return !E.catDesc(S_().cats, d1).includes(p1);
-    if (dt === 'alloc') return d1 === p1;
+    if (dt === 'cat') return !catIdsUnder(d1).includes(p1);
+    if (dt === 'item') return d1 === p1;
     return true;
   };
   // 通用拖动（指针事件：鼠标和触屏都可用）：[data-drag] 是把手，[data-drop] 是目标
@@ -618,25 +603,6 @@
       });
     });
   }
-  // 把某支付方式下的行 from → to（分类或项目 id；金额相加，备注合并；保持行的位置）
-  function moveAlloc(mid, from, to) {
-    const a = `a:${mid}:${from}`, b = `a:${mid}:${to}`;
-    for (const ym in data.months) {
-      const m = data.months[ym];
-      [m.v, m.plan].forEach((v) => { if (v && typeof v[a] === 'number') { v[b] = (typeof v[b] === 'number' ? v[b] : 0) + v[a]; delete v[a]; } });
-      if (m.notes[a]) { m.notes[b] = [m.notes[b], m.notes[a]].filter(Boolean).join(' / '); delete m.notes[a]; }
-    }
-    const meth = S_().methods.find((x) => x.id === mid);
-    meth.rows = [...new Set(meth.rows.includes(from) ? meth.rows.map((r) => (r === from ? to : r)) : [...meth.rows, to])];
-  }
-  // 原来直接有金额的分类加了第一个下级 → 金额移到这个新下级（fixCatRefs）
-  function addCat(name, parent) {
-    const id = newId();
-    S_().cats.push({ id, name, parent: parent || null });   // 同级顺序 = 数组顺序 → 放在最后
-    fixCatRefs();
-    return id;
-  }
-  const catSelect = (id, sel, opts = {}) => `<select id="${id}" class="in">${leafOptions(sel, opts.exclude || [])}${opts.allowNew ? '<option value="__new">＋ 新建分类…</option>' : ''}</select>`;
 
   function showPop(anchor, html) {
     const p = $('#pop'); p.innerHTML = html; p.hidden = false; editing = null;
@@ -672,144 +638,92 @@
       const inp = $('#mName'); inp.focus(); inp.select();
       const ok = () => { const name = inp.value.trim(); setLabel(key, name && name !== row.dl ? name : ''); save('名称已更新', { undoable: true }); };
       $('#mOk').onclick = ok;
-      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
       $('#mCancel').onclick = closePop;
       $('#mDefault').onclick = () => { setLabel(key, ''); save('已恢复默认名称', { undoable: true }); };
       return;
     }
     if (type === 'cat') {
       const c = S.cats.find((x) => x.id === rest[0]); if (!c) return;
-      const nd = E.catNode(S.cats, c.id), used = catUseCount(c.id);
-      const isTop = !nd.depth, hasKids = nd.children.length > 0;
-      const defUsers = [...S.methods.filter((m) => catIdsUnder(c.id).includes(m.def)).map((m) => m.name + '（余额归入）'),
-        ...itemsOf().filter((i) => catIdsUnder(c.id).includes(i.cat)).map((i) => '项目 ' + i.name)];
+      const nd = E.catNode(S.cats, c.id), kids = nd.children.length;
+      const its = catItems(c.id), defs = catDefs(c.id);
       const path = E.catPath(S.cats, c.id).slice(0, -1).map((x) => x.name).join(' › ');
-      const p = showPop(anchor, `<h4>分类：${esc(c.name)}</h4>
-        <div class="sub">${path ? esc(path) + ' › ' : '顶级 · '}${hasKids ? `${nd.children.length} 个下级 · ` : ''}${used ? `${used} 个月份有金额` : '尚无金额'}</div>
-        <label>名称</label><input type="text" id="mName" value="${esc(c.name)}">
-        <label>上级分类</label>${parentSelect('mParent', c.parent || '', c.id)}
-        <div class="row">
-          <button class="btn small" id="mAddChild">＋ 下级分类</button>
-          <button class="btn small danger" id="mDel" ${used || defUsers.length ? 'disabled' : ''} title="${used ? '有金额的分类不能删除（可先把支付方式下的行移到其他分类）' : defUsers.length ? '被使用：' + esc(defUsers.join('、')) : ''}">删除</button>
+      const listTxt = [...its.map(({ m, it }) => `${m.name} → ${it.name}`), ...defs.map((m) => `${m.name} 的其余`)];
+      const only = S.cats.length <= catIdsUnder(c.id).length;
+      showPop(anchor, `<h4>分类：${esc(c.name)}</h4>
+        <div class="sub">${path ? esc(path) + ' › ' + esc(c.name) : '顶级分类'}${kids ? ` · ${kids} 个下级` : ''}</div>
+        <label>名称</label><input type="text" id="mName" value="${esc(c.name)}" autocomplete="off">
+        <label>放在</label>${parentSelect('mParent', c.parent || '', c.id)}
+        <div class="incl"><b>计入这个分类的项目</b>${listTxt.length ? `<div>${esc(listTxt.slice(0, 12).join('、'))}${listTxt.length > 12 ? ` 等 ${listTxt.length} 个` : ''}</div>` : '<div class="muted">（还没有。在支付方式下的项目 ✎ 里选这个分类）</div>'}</div>
+        <div class="row"><button class="btn small" id="mAddChild">＋ 下级分类</button>
           <span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">保存</button></div>
-        ${used || defUsers.length ? `<div class="hint">${used ? '有金额，不能删除。' : ''}${defUsers.length ? `是 ${esc(defUsers.join('、'))} 的余额归入分类。` : ''}</div>` : ''}`);
+        ${only ? '' : `<details class="delbox"><summary>删除这个分类${kids ? '（连同下级）' : ''}…</summary>
+          ${listTxt.length ? `<label>里面的 ${listTxt.length} 个项目改为计入</label>${catSelect('mTo', catFallback(c.id), { exclude: catIdsUnder(c.id) })}` : ''}
+          <div class="row"><span class="small muted" style="flex:1">金额不会丢失，只是换到别的分类汇总。可撤销。</span><button class="btn small danger" id="mDel">删除</button></div></details>`}`);
       $('#mCancel').onclick = closePop;
       $('#mOk').onclick = () => {
         const name = $('#mName').value.trim(); if (!name) return;
         const np = $('#mParent').value || null;
-        if (np !== (c.parent || null)) {
-          if (np && !confirmNest(np, name)) return;
-          c.parent = np; S.cats = [...S.cats.filter((x) => x.id !== c.id), c];   // 放到新上级的最后
-        }
+        if (np !== (c.parent || null)) { c.parent = np; S.cats = [...S.cats.filter((x) => x.id !== c.id), c]; }   // 放到新上级的最后
         c.name = name;
-        fixCatRefs();
         save('分类已更新', { undoable: true });
       };
-      if ($('#mAddChild')) $('#mAddChild').onclick = () => openManage(anchor, 'newcat::' + c.id);
-      $('#mDel').onclick = () => {
-        if (!confirm(`删除分类「${c.name}」${hasKids ? '及其所有下级分类' : ''}？`)) return;
-        const ids = catIdsUnder(c.id);
-        S.cats = S.cats.filter((x) => !ids.includes(x.id));
-        S.methods.forEach((m) => { m.rows = m.rows.filter((r) => !ids.includes(r)); });
-        fixCatRefs();
-        save('已删除分类', { undoable: true });
+      $('#mAddChild').onclick = () => openManage(anchor, 'newcat::' + c.id);
+      if ($('#mDel')) $('#mDel').onclick = () => {
+        const to = $('#mTo') ? $('#mTo').value : catFallback(c.id);
+        const name = c.name;
+        deleteCat(c.id, to);
+        save(`已删除分类「${name}」${listTxt.length ? `，项目改为计入「${catName(to)}」` : ''}`, { undoable: true });
       };
     } else if (type === 'newcat') {
-      // newcat:<methodId?>:<parent?>
-      const mid = rest[0] || '', parent = rest[1] || (S.cats.find((c) => c.id === 'living') ? 'living' : '');
-      const forTop = spec === 'newcat';
-      const p = showPop(anchor, `<h4>${forTop ? '新建顶级分类' : '新建分类'}</h4>
-        ${mid ? `<div class="sub">并添加到「${esc(S.methods.find((m) => m.id === mid).name)}」下</div>` : ''}
-        <label>名称</label><input type="text" id="mName" placeholder="${forTop ? '例：教育費' : '例：美容費'}">
-        ${forTop ? '' : `<label>上级分类</label>${parentSelect('mParent', parent)}`}
-        <div class="row"><span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">创建</button></div>`);
+      // newcat 或 newcat::<parent>
+      const forTop = spec === 'newcat', parent = rest[1] || '';
+      showPop(anchor, `<h4>${forTop ? '新建顶级分类' : '新建分类'}</h4>
+        <label>名称</label><input type="text" id="mName" placeholder="例：健身美容" autocomplete="off">
+        <label>放在</label>${parentSelect('mParent', forTop ? '' : parent)}
+        <div class="row"><span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">创建</button></div>
+        <div class="hint">分类只用于汇总。建好后，在支付方式下的项目 ✎ 里选择它。</div>`);
       $('#mCancel').onclick = closePop;
       $('#mOk').onclick = () => {
         const name = $('#mName').value.trim(); if (!name) return;
-        const par = forTop ? null : ($('#mParent').value || null);
-        if (par && !confirmNest(par, name)) return;
-        const id = addCat(name, par);
-        if (mid) { const m = S.methods.find((x) => x.id === mid); if (!m.rows.includes(id)) m.rows = [...m.rows, id]; }
+        addCat(name, $('#mParent').value || null);
         save(`已创建分类「${name}」`, { undoable: true });
       };
-    } else if (type === 'alloc') {
-      const key = rest.join(':'); const [, mid, cid] = key.split(':');
-      const m = S.methods.find((x) => x.id === mid);
-      const item = itemsOf().find((i) => i.id === cid);
-      const curCat = item ? item.cat : cid;
-      const used = monthsUsing((k) => k === key);
-      const others = item ? S.methods.filter((x) => x.id !== mid && x.rows.includes(cid)).map((x) => x.name) : [];
-      showPop(anchor, `<h4>${esc(m.name)} → ${esc(refName(cid))}</h4>
-        <div class="sub">${item ? '支出项目' : '分类行'} · ${used ? `${used} 个月份有金额` : '尚无金额'}${others.length ? ` · 也用于 ${esc(others.join('、'))}` : ''}</div>
-        <label>项目名称</label><input type="text" id="mName" value="${esc(refName(cid))}" autocomplete="off">
-        <label>归入的分类（支出汇总里计入这个分类）</label>${catSelect('mCat', curCat, { allowNew: false })}
-        <label class="chk" id="mDropWrap" style="display:none;margin-top:8px"><input type="checkbox" id="mDropCat" checked> <span id="mDropLbl"></span></label>
-        <div class="row"><button class="btn small danger" id="mDel">${used ? '删除行（金额归入余额）' : '删除此行'}</button>
-          <span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">保存</button></div>
-        <div class="hint">${item ? '名称只出现在支付方式下；支出汇总里只显示分类。' : '改分类或改名后，这一行会变成<b>支出项目</b>：保留这里的名称（只出现在支付方式下），金额计入所选分类。'}${used && m.kind === 'items' ? ' 该支付方式是明细合计型，删除行会让合计减少。' : ''}</div>`);
-      // 分类行变成项目后，原分类可能不再使用：提供一起删除
-      const upd = () => {
-        const name = $('#mName').value.trim(), to = $('#mCat').value;
-        const becomesItem = !item && !(to === cid && name === catName(cid)) && name !== catName(to);
-        const canDrop = becomesItem && to !== cid && S.methods.every((x) => x.id === mid || !x.rows.includes(cid)) && !S.methods.some((x) => x.def === cid)
-          && !E.catNode(S.cats, cid)?.children.length && !itemsOf().some((i) => i.cat === cid) && monthsUsing((k) => k.startsWith('a:') && k !== key && k.split(':')[2] === cid) === 0;
-        $('#mDropWrap').style.display = canDrop ? '' : 'none';
-        $('#mDropLbl').textContent = `同时删除分类「${catName(cid)}」（之后支出汇总里不再出现）`;
-      };
-      $('#mName').addEventListener('input', upd); $('#mCat').addEventListener('change', upd); upd();
+    } else if (type === 'item' || type === 'newitem') {
+      const isNew = type === 'newitem';
+      const mid = rest[0], m = methOf(mid);
+      const it = isNew ? { id: '', name: '', cat: m.def } : itemOf(mid, rest[1]); if (!it) return;
+      const key = `a:${mid}:${it.id}`;
+      const used = isNew ? 0 : monthsUsing((k) => k === key);
+      showPop(anchor, `<h4>${isNew ? '新建项目' : '项目'}<span class="muted" style="font-weight:400"> · ${esc(m.name)}</span></h4>
+        ${isNew ? '' : `<div class="sub">${used ? `${used} 个月份有金额` : '尚无金额'}</div>`}
+        <label>项目名称（只显示在「${esc(m.name)}」下）</label><input type="text" id="mName" value="${esc(it.name)}" placeholder="例：fit365" autocomplete="off">
+        <label>计入的分类（支出汇总里只显示分类）</label>${catSelect('mCat', it.cat, { allowNew: true })}${newCatFields('nc')}
+        <div class="row">${isNew ? '' : '<button class="btn small danger" id="mDel">删除</button>'}
+          <span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">${isNew ? '添加' : '保存'}</button></div>
+        <div class="hint">改名称或分类不会改变任何金额。</div>`);
+      const getCat = bindNewCat('mCat', 'nc', () => (S.cats.find((x) => x.id === it.cat) ? it.cat : ''));
       $('#mCancel').onclick = closePop;
       $('#mOk').onclick = () => {
-        const name = $('#mName').value.trim() || refName(cid), to = $('#mCat').value;
-        if (item) {
-          if (name === item.name && to === item.cat) { closePop(); return; }
-          item.name = name; item.cat = to;
-          save(others.length ? `已更新项目（${others.length + 1} 个支付方式共用）` : '项目已更新', { undoable: true });
-        } else if (to === cid && name === catName(cid)) {
-          closePop();
-        } else if (name === catName(to)) {
-          // 名称 = 目标分类名 → 直接作为该分类的行
-          moveAlloc(mid, cid, to); save(`已移到「${catName(to)}」`, { undoable: true });
-        } else {
-          // 分类行 → 支出项目（新 id，所有月份的金额和备注一起移过去）
-          const dropCat = $('#mDropWrap').style.display !== 'none' && $('#mDropCat').checked;
-          const id = newId();
-          itemsOf().push({ id, name, cat: to });
-          moveAlloc(mid, cid, id);
-          const dropped = dropCat && catUnused(cid);
-          if (dropped) S.cats = S.cats.filter((x) => x.id !== cid);
-          save(`「${name}」已成为支出项目，计入「${catName(to)}」${dropped ? `；已删除分类「${catName(cid)}」` : ''}`, { undoable: true });
-        }
+        const name = $('#mName').value.trim(); if (!name) { $('#mName').focus(); return; }
+        const to = getCat(); if (!to) return;
+        if (isNew) { addItem(mid, name, to); save(`已添加「${m.name} → ${name}」，计入「${catPathName(to)}」`, { undoable: true }); return; }
+        if (name === it.name && to === it.cat) { closePop(); return; }
+        it.name = name; it.cat = to;
+        save(`「${name}」计入「${catPathName(to)}」`, { undoable: true });
       };
-      $('#mDel').onclick = () => {
-        if (used && !confirm(`删除「${m.name} → ${refName(cid)}」行？\n${used} 个月份的金额会${m.kind === 'total' ? '自动归入余额（' + catName(m.def) + '）' : '被删除'}。`)) return;
-        for (const ym in data.months) { const mm = data.months[ym]; [mm.v, mm.plan].forEach((v) => { if (v) delete v[key]; }); delete mm.notes[key]; }
-        m.rows = m.rows.filter((r) => r !== cid);
-        // 不再被任何支付方式使用的项目一起删除
-        if (item && !S.methods.some((x) => x.rows.includes(cid)) && !monthsUsing((k) => k.startsWith('a:') && k.split(':')[2] === cid)) S.items = itemsOf().filter((i) => i.id !== cid);
-        save('已删除行', { undoable: true });
-      };
-    } else if (type === 'newitem') {
-      const mid = rest[0]; const m = S.methods.find((x) => x.id === mid);
-      showPop(anchor, `<h4>新建支出项目</h4><div class="sub">添加到「${esc(m.name)}」下</div>
-        <label>项目名称</label><input type="text" id="mName" placeholder="例：fit365" autocomplete="off">
-        <label>归入的分类</label>${catSelect('mCat', m.def)}
-        <div class="row"><span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">创建</button></div>
-        <div class="hint">项目名称只出现在支付方式下；支出汇总里金额计入所选分类。</div>`);
-      $('#mCancel').onclick = closePop;
-      $('#mOk').onclick = () => {
-        const name = $('#mName').value.trim(); if (!name) return;
-        const id = newId(), to = $('#mCat').value; itemsOf().push({ id, name, cat: to });
-        m.rows = [...m.rows, id];
-        save(`已添加项目「${name}」→ ${catName(to)}`, { undoable: true });
+      if ($('#mDel')) $('#mDel').onclick = () => {
+        if (used && !confirm(`删除「${m.name} → ${it.name}」？\n${used} 个月份的金额会${m.kind === 'total' ? `归入「${m.name}」的其余（${catName(m.def)}）` : '被删除'}。`)) return;
+        deleteItem(mid, it.id);
+        save('已删除项目', { undoable: true });
       };
     } else if (type === 'method' || type === 'newmethod') {
       const isNew = type === 'newmethod';
-      const m = isNew ? { id: newId(), name: '', kind: 'total', def: S.methods[0] ? S.methods[0].def : E.leafCats(S.cats)[0].id, rows: [] } : S.methods.find((x) => x.id === rest[0]);
+      const m = isNew ? { id: newId(), name: '', kind: 'total', def: S.methods[0] ? S.methods[0].def : (S.cats[0] || {}).id, items: [] } : methOf(rest[0]);
       const used = isNew ? 0 : monthsUsing((k) => k === 't:' + m.id || k.startsWith(`a:${m.id}:`));
       showPop(anchor, `<h4>${isNew ? '新建支付方式' : esc(m.name)}</h4>
-        <label>名称</label><input type="text" id="mName" value="${esc(m.name)}" placeholder="例：楽天カード">
-        <label>类型</label><select id="mKind" class="in"><option value="total" ${m.kind === 'total' ? 'selected' : ''}>合计输入（卡的請求額等），余额自动归入分类</option><option value="items" ${m.kind === 'items' ? 'selected' : ''}>明细合计（合计 = 各分类之和）</option></select>
-        <label>余额归入</label>${catSelect('mDef', m.def)}
+        <label>名称</label><input type="text" id="mName" value="${esc(m.name)}" placeholder="例：楽天カード" autocomplete="off">
+        <label>类型</label><select id="mKind" class="in"><option value="total" ${m.kind === 'total' ? 'selected' : ''}>输入账单总额（其余自动计入下面的分类）</option><option value="items" ${m.kind === 'items' ? 'selected' : ''}>合计 = 各项目之和</option></select>
+        <label>其余计入</label>${catSelect('mDef', m.def)}
         <div class="row">${isNew ? '' : `<button class="btn small danger" id="mDel" ${used ? 'disabled title="有金额的支付方式不能删除"' : ''}>删除</button>`}
           <span style="flex:1"></span><button class="btn small" id="mCancel">取消</button><button class="btn small primary" id="mOk">${isNew ? '创建' : '保存'}</button></div>
         ${used ? `<div class="hint">${used} 个月份有金额，不能删除（可以改名）。</div>` : ''}`);
@@ -818,9 +732,9 @@
         const name = $('#mName').value.trim(); if (!name) return;
         Object.assign(m, { name, kind: $('#mKind').value, def: $('#mDef').value });
         if (isNew) S.methods.push(m);
-        save(isNew ? `已创建支付方式「${name}」` : '支付方式已更新');
+        save(isNew ? `已创建支付方式「${name}」` : '支付方式已更新', { undoable: true });
       };
-      if ($('#mDel')) $('#mDel').onclick = () => { if (!confirm(`删除支付方式「${m.name}」？`)) return; S.methods = S.methods.filter((x) => x.id !== m.id); save('已删除支付方式'); };
+      if ($('#mDel')) $('#mDel').onclick = () => { if (!confirm(`删除支付方式「${m.name}」？`)) return; S.methods = S.methods.filter((x) => x.id !== m.id); save('已删除支付方式', { undoable: true }); };
     }
   }
 
@@ -828,7 +742,7 @@
   let editing = null;   // { ym, k }
   function closePop() { const p = $('#pop'); p.hidden = true; p.innerHTML = ''; editing = null; }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
-  document.addEventListener('mousedown', (e) => { const p = $('#pop'); if (!p.hidden && !p.contains(e.target) && !e.target.closest('td.v,button.mng,button[data-new],select.addSel')) closePop(); });
+  document.addEventListener('mousedown', (e) => { const p = $('#pop'); if (!p.hidden && !p.contains(e.target) && !e.target.closest('td.v,button.mng,button[data-new],button[data-newitem]')) closePop(); });
   const cellOf = (ym, k) => document.querySelector(`td.v[data-ym="${ym}"][data-k="${CSS.escape(k)}"]`);
 
   // 让单元格完整可见（避开固定的表头和左侧项目列）
@@ -874,7 +788,8 @@
     let catInfo = '';
     if (k.startsWith('a:')) {
       const [, mid, cid] = k.split(':');
-      const path = E.catPath(data.settings.cats, cid).map((x) => x.name).join(' › ') || cid;
+      const it = E.itemOf(data.settings, mid, cid);
+      const path = E.catPath(data.settings.cats, it ? it.cat : cid).map((x) => x.name).join(' › ') || cid;
       const mm = data.settings.methods.find((x) => x.id === mid);
       catInfo = `<div class="sub">${esc(mm ? mm.name : mid)} → <span class="catbadge">${esc(path)}</span></div>`;
     }
@@ -1180,17 +1095,21 @@
     const S = data.settings;
     const months = monthsList();
     const defYm = data.months[thisYm] ? thisYm : lastActual();
-    const st = { ym: defYm, mid: (S.methods.find((x) => x.id === ui.qaMethod) || S.methods[0]).id, cid: ui.qaCat && (S.cats.some((c) => c.id === ui.qaCat) || itemsOf().some((i) => i.id === ui.qaCat)) ? ui.qaCat : (E.leafCats(S.cats)[0] || {}).id, addTotal: false };
+    const st = { ym: defYm, mid: (S.methods.find((x) => x.id === ui.qaMethod) || S.methods[0]).id, cid: ui.qaCat || '', addTotal: false };
     const md = $('#modal');
-    const leafOpts = itemOptions() + leafOptions();
+    // 项目列表随支付方式变化；最后一项 = 新建项目
+    const itemOpts = (m) => `${m.items.map((it) => `<option value="${it.id}">${esc(it.name)}（${esc(catPathName(it.cat))}）</option>`).join('')}<option value="__new">＋ 新项目…</option>`;
     md.innerHTML = `<div class="box" role="dialog" aria-label="记一笔">
       <h3>＋ 记一笔支出</h3>
       <div class="two-col">
         <div><label>月份</label><select id="qYm">${months.map((x) => `<option value="${x}" ${x === st.ym ? 'selected' : ''}>${ymLabel(x)}${isFc(x) ? '（预测）' : ''}</option>`).join('')}</select></div>
-        <div><label>项目 / 分类</label><select id="qCat">${leafOpts}</select></div>
+        <div></div>
       </div>
       <label>支付方式</label>
       <div class="chips" id="qM">${S.methods.map((m) => `<button type="button" class="chip" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div>
+      <label>项目</label><select id="qCat"></select>
+      <div id="qNew" class="two-col" hidden><div><input type="text" id="qNewName" placeholder="新项目名称，例：fit365" autocomplete="off"></div>
+        <div><select id="qNewCat">${catOptions('')}</select></div></div>
       <label>金额（円，可输入算式）</label>
       <input type="text" inputmode="decimal" class="big" id="qAmt" placeholder="0" autocomplete="off">
       <label>备注（可选）</label>
@@ -1200,10 +1119,19 @@
       <div class="row"><button class="btn" id="qCancel">取消</button><button class="btn primary" id="qOk">记录 <kbd style="background:transparent;color:#fff;border-color:rgba(255,255,255,.4)">Enter</kbd></button></div>
     </div>`;
     md.hidden = false;
-    $('#qCat').value = st.cid;
     const amt = $('#qAmt');
+    const fillItems = () => {
+      const m = methOf(st.mid);
+      $('#qCat').innerHTML = itemOpts(m);
+      if (!m.items.some((x) => x.id === st.cid)) st.cid = m.items.length ? m.items[0].id : '__new';
+      $('#qCat').value = st.cid;
+      $('#qNewCat').value = m.def;
+    };
+    fillItems();
     const upd = () => {
       const m = S.methods.find((x) => x.id === st.mid);
+      const isNewIt = st.cid === '__new';
+      $('#qNew').hidden = !isNewIt;
       md.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.id === st.mid));
       const mo = data.months[st.ym], r = calc.res[st.ym];
       const v = parseNum(amt.value);
@@ -1211,22 +1139,24 @@
       $('#qTotWrap').style.display = hasT ? '' : 'none';
       $('#qTotLbl').textContent = `同时把账单总额加上这笔（当前 ${plain(mo.v['t:' + m.id] || 0)}）`;
       const ak = `a:${m.id}:${st.cid}`;
-      const cur = mo.v[ak] || 0;
-      const cn = refName(st.cid) + (itemsOf().some((i) => i.id === st.cid) ? `（${catName(E.refCat(S, st.cid))}）` : '');
+      const cur = isNewIt ? 0 : mo.v[ak] || 0;
+      const it = itemOf(m.id, st.cid);
+      const cn = isNewIt ? `${$('#qNewName').value.trim() || '新项目'}（${catPathName($('#qNewCat').value)}）` : `${it.name}（${catPathName(it.cat)}）`;
       let txt = `<b>${esc(m.name)} → ${esc(cn)}</b>：${plain(cur)} → <b>${v && !Number.isNaN(v) ? plain(cur + v) : '…'}</b>`;
       if (m.kind === 'total') {
         txt += hasT ? (st.addTotal ? `<br>账单总额 ${plain(mo.v['t:' + m.id])} → <b>${v ? plain(mo.v['t:' + m.id] + v) : '…'}</b>（支出增加）`
-          : `<br>账单总额不变，「${esc(catName(m.def))}」减少这笔（只是重新分类，总支出不变）`)
-          : '<br>账单总额 = 各分类合计（支出增加）';
+          : `<br>账单总额不变，其余（${esc(catName(m.def))}）减少这笔（只是重新分类，总支出不变）`)
+          : '<br>账单总额 = 各项目合计（支出增加）';
       } else txt += '<br>支出增加';
       txt += `<br><span class="small">当前月支出合计 ${plain(r.spend)}</span>`;
       $('#qPrev').innerHTML = txt;
       amt.style.borderColor = Number.isNaN(v) ? 'var(--neg)' : '';
     };
     const close = () => { md.hidden = true; md.innerHTML = ''; };
-    md.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => { st.mid = c.dataset.id; upd(); amt.focus(); }));
+    md.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => { st.mid = c.dataset.id; fillItems(); upd(); amt.focus(); }));
     $('#qYm').onchange = (e) => { st.ym = e.target.value; upd(); };
-    $('#qCat').onchange = (e) => { st.cid = e.target.value; upd(); };
+    $('#qCat').onchange = (e) => { st.cid = e.target.value; upd(); if (st.cid === '__new') $('#qNewName').focus(); };
+    $('#qNewName').addEventListener('input', upd); $('#qNewCat').onchange = upd;
     $('#qTot').onchange = (e) => { st.addTotal = e.target.checked; upd(); };
     amt.addEventListener('input', upd);
     $('#qCancel').onclick = close;
@@ -1235,16 +1165,20 @@
       const v = parseNum(amt.value);
       if (v === null || Number.isNaN(v) || !v) { amt.style.borderColor = 'var(--neg)'; amt.focus(); return; }
       const m = S.methods.find((x) => x.id === st.mid);
+      if (st.cid === '__new') {
+        const nm = $('#qNewName').value.trim();
+        if (!nm) { $('#qNewName').focus(); return; }
+        st.cid = addItem(m.id, nm, $('#qNewCat').value);
+      }
       const mo = ensureMonth(st.ym);
       const ak = `a:${m.id}:${st.cid}`;
-      if (!m.rows.includes(st.cid)) m.rows = [...m.rows, st.cid];
       mo.v[ak] = Math.round(((mo.v[ak] || 0) + v) * 100) / 100;
       if (st.addTotal && typeof mo.v['t:' + m.id] === 'number') mo.v['t:' + m.id] += v;
       const note = $('#qNote').value.trim();
       if (note) mo.notes[ak] = [mo.notes[ak], `${note} ${plain(v)}`].filter(Boolean).join('；');
       ui.qaMethod = m.id; ui.qaCat = st.cid; saveUi();
       close();
-      save(`已记录：${ymLabel(st.ym)} ${m.name} → ${refName(st.cid)} ${plain(v)}`, { undoable: true });
+      save(`已记录：${ymLabel(st.ym)} ${m.name} → ${itemOf(m.id, st.cid).name} ${plain(v)}`, { undoable: true });
       if (view.tab === 'table') flash(st.ym, ak);
     };
     $('#qOk').onclick = submit;
@@ -1365,81 +1299,75 @@
     $('#labReset').onclick = () => { if (!confirm('把所有项目名称恢复为默认？')) return; data.settings.labels = {}; save('已恢复默认名称', { undoable: true }); };
   }
 
-  // 分类树 + 支付方式：直接修改（可撤销），拖动 ⠿ 调整顺序 / 层级
+  // 分类与项目：直接修改（可撤销），拖动 ⠿ 调整顺序 / 层级
   function renderCatCard(focusId) {
     const card = $('#catCard'); if (!card) return;
     const S = data.settings;
     const flat = E.catFlat(S.cats);
-    card.innerHTML = `<h2>支出分类与支付方式</h2>
-      <p class="muted small" style="line-height:1.6">支出按<b>分类</b>自动汇总，分类可以有任意多级（例：生活費 › 食費 › 外食），上级 = 所有下级之和。每个<b>支付方式</b>（クレジットカード、Paypay、現金…）的金额可以在「月度表」里分配到最下级分类。
-      拖动 <b>⠿</b> 调整顺序：拖到另一行的上沿/下沿 = 放在它前/后；拖到分类行<b>中间</b> = 放到它下面成为下级。修改立即保存，可 <kbd>Ctrl+Z</kbd> 撤销。</p>
+    const nItems = (id) => S.methods.reduce((a, m) => a + m.items.filter((it) => it.cat === id).length + (m.kind === 'total' && m.def === id ? 1 : 0), 0);
+    card.innerHTML = `<h2>分类与项目</h2>
+      <div class="explain">
+        <div><b>项目</b>：记账的地方。每张卡 / 每个支付方式下有自己的项目（例：イオンVISA → fit365），金额都记在项目上。</div>
+        <div><b>分类</b>：只用于汇总。每个项目选一个分类（任何一级都可以），支出汇总里只显示分类，上级 = 自己 + 所有下级。</div>
+        <div class="muted">所以分类可以随意改名、移动、删除，金额永远不变。修改立即保存，<kbd>Ctrl+Z</kbd> 撤销。拖动 <b>⠿</b> 调整顺序；把分类拖到另一个分类<b>中间</b> = 放到它下面。</div>
+      </div>
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))">
-        <div><h3>支出分类</h3><div class="cat-ed">
-          ${flat.map((n) => `<div class="catnode" data-drop="cat:${n.id}" style="padding-left:${n.depth * 22}px">
+        <div><h3>分类（汇总用）</h3><div class="cat-ed">
+          ${flat.map((n) => { const k = nItems(n.id); return `<div class="catnode" data-drop="cat:${n.id}" style="padding-left:${n.depth * 22}px">
             <div class="row"><span class="grip" data-drag="cat:${n.id}" title="拖动">⠿</span>
               ${n.depth ? '<span class="muted">└</span>' : ''}
               <input data-cat="${n.id}" value="${esc(n.name)}" class="in catname${n.depth ? '' : ' strong'}">
+              <span class="small muted cnt" title="直接计入这个分类的项目数">${k ? k + ' 项' : ''}</span>
               <button class="btn small" data-addchild="${n.id}" title="添加下级分类">＋ 下级</button>
-              <button class="btn small danger" data-delcat="${n.id}" title="删除">×</button></div></div>`).join('')}
-          <button class="btn small" id="addTop" style="margin-top:6px">＋ 顶级分类</button></div>
-          <h3 style="margin-top:18px">支出项目</h3>
-          <p class="small muted" style="margin-top:-4px">项目只出现在支付方式下（如 イオンVISA → fit365），金额计入所选分类；支出汇总里只显示分类。新建项目：月度表支付方式下的「＋ 添加支出项目」。</p>
-          ${itemsOf().length ? `<div class="meth-ed">${itemsOf().map((it) => `<div class="methnode"><div class="row">
-            <input data-iname="${it.id}" value="${esc(it.name)}" class="in">
-            <select data-icat="${it.id}" class="in">${leafOptions(it.cat)}</select>
-            <span class="small muted" style="white-space:nowrap">${esc(S.methods.filter((m) => m.rows.includes(it.id)).map((m) => m.name).join('、') || '未使用')}</span>
-            <button class="btn small danger" data-deli="${it.id}" title="删除">×</button></div></div>`).join('')}</div>` : '<p class="small muted">还没有支出项目。</p>'}
-        </div>
-        <div><h3>支付方式</h3>
+              <button class="btn small danger" data-delcat="${n.id}" title="删除" ${S.cats.length <= catIdsUnder(n.id).length ? 'disabled' : ''}>×</button></div></div>`; }).join('')}
+          <button class="btn small" id="addTop" style="margin-top:6px">＋ 顶级分类</button></div></div>
+        <div><h3>支付方式和它们的项目</h3>
           <div class="meth-ed">
           ${S.methods.map((m) => `<div class="methnode" data-drop="method:${m.id}"><div class="row">
             <span class="grip" data-drag="method:${m.id}" title="拖动">⠿</span>
-            <input data-mname="${m.id}" value="${esc(m.name)}" class="in">
-            <select data-mkind="${m.id}" class="in" style="flex:0 1 120px"><option value="total" ${m.kind === 'total' ? 'selected' : ''}>合计输入</option><option value="items" ${m.kind === 'items' ? 'selected' : ''}>明细合计</option></select>
+            <input data-mname="${m.id}" value="${esc(m.name)}" class="in strong">
+            <select data-mkind="${m.id}" class="in" style="flex:0 1 130px"><option value="total" ${m.kind === 'total' ? 'selected' : ''}>输入账单总额</option><option value="items" ${m.kind === 'items' ? 'selected' : ''}>合计=各项目</option></select>
             <button class="btn small danger" data-delm="${m.id}" title="删除">×</button></div>
-            ${m.kind === 'total' ? `<div class="row small muted" style="padding-left:22px">余额归入 <select data-mdef="${m.id}" class="in">${leafOptions(m.def)}</select></div>` : ''}</div>`).join('')}
+            <div class="items">
+            ${m.items.map((it) => `<div class="row itemrow" data-drop="item:${m.id}:${it.id}"><span class="grip" data-drag="item:${m.id}:${it.id}" title="拖动">⠿</span>
+              <input data-iname="${m.id}:${it.id}" value="${esc(it.name)}" class="in">
+              <span class="muted">→</span><select data-icat="${m.id}:${it.id}" class="in">${catOptions(it.cat)}</select>
+              <button class="btn small danger" data-deli="${m.id}:${it.id}" title="删除">×</button></div>`).join('')}
+            ${m.kind === 'total' ? `<div class="row itemrow muted"><span class="grip" style="visibility:hidden">⠿</span><span class="in rem-lab" title="账单总额 − 各项目，自动计算">其余（自动）</span>
+              <span>→</span><select data-mdef="${m.id}" class="in">${catOptions(m.def)}</select><span class="btn small" style="visibility:hidden">×</span></div>` : ''}
+            <button class="link addbtn" data-additem="${m.id}">＋ 项目</button></div></div>`).join('')}
           </div>
-          <button class="btn small" id="addM" style="margin-top:8px">＋ 支付方式</button>
-          <p class="small muted">合计输入：填写卡的請求額，没分配的余额自动归入「余额归入」分类。明细合计：合计 = 各分类金额之和。</p></div>
+          <button class="btn small" id="addM" style="margin-top:8px">＋ 支付方式</button></div>
       </div>`;
     const done = (msg) => save(msg, { undoable: true });
+    const mi = (v) => { const [mid, id] = v.split(':'); return { m: methOf(mid), it: itemOf(mid, id) }; };
     card.querySelectorAll('input[data-cat]').forEach((i) => i.addEventListener('change', () => {
       const c = S.cats.find((x) => x.id === i.dataset.cat), v = i.value.trim();
       if (!v) { i.value = c.name; return; }
       if (v !== c.name) { c.name = v; done('分类已改名'); }
     }));
     card.querySelectorAll('[data-addchild]').forEach((b) => b.onclick = () => {
-      const pid = b.dataset.addchild;
-      if (!confirmNest(pid, '新分類')) return;
-      const id = addCat('新分類', pid);
-      done(`已在「${catName(pid)}」下添加分类`);
-      renderCatCard(id);
+      const pid = b.dataset.addchild; const id = addCat('新分类', pid);
+      done(`已在「${catName(pid)}」下添加分类`); renderCatCard(id);
     });
-    $('#addTop').onclick = () => { const id = addCat('新分類', null); done('已添加顶级分类'); renderCatCard(id); };
+    $('#addTop').onclick = () => { const id = addCat('新分类', null); done('已添加顶级分类'); renderCatCard(id); };
     card.querySelectorAll('[data-delcat]').forEach((b) => b.onclick = () => {
-      const id = b.dataset.delcat, ids = catIdsUnder(id);
-      const n = catUseCount(id);
-      if (n) { alert(`该分类（或其下级）在 ${n} 个月份中有金额，不能删除。可以改名，或先在月度表中把金额移到其他分类。`); return; }
-      const users = S.methods.filter((m) => ids.includes(m.def)).map((m) => m.name);
-      if (users.length) { alert(`以下支付方式的「余额归入」是该分类，请先修改：${users.join('、')}`); return; }
-      const its = itemsOf().filter((i) => ids.includes(i.cat)).map((i) => i.name);
-      if (its.length) { alert(`以下支出项目归入该分类，请先把它们改到其他分类：${its.join('、')}`); return; }
-      if (ids.length > 1 && !confirm(`删除「${catName(id)}」及其 ${ids.length - 1} 个下级分类？`)) return;
-      S.cats = S.cats.filter((c) => !ids.includes(c.id));
-      S.methods.forEach((m) => { m.rows = m.rows.filter((r) => !ids.includes(r)); });
-      fixCatRefs();
-      done('已删除分类');
+      const id = b.dataset.delcat, ids = catIdsUnder(id), name = catName(id);
+      const k = catItems(id).length + catDefs(id).length, to = catFallback(id);
+      if (!confirm(`删除分类「${name}」${ids.length > 1 ? `及其 ${ids.length - 1} 个下级` : ''}？${k ? `\n里面的 ${k} 个项目改为计入「${catName(to)}」（金额不变，可撤销）。` : ''}`)) return;
+      deleteCat(id, to);
+      done(`已删除分类「${name}」`);
     });
     card.querySelectorAll('input[data-mname]').forEach((i) => i.addEventListener('change', () => {
-      const m = S.methods.find((x) => x.id === i.dataset.mname), v = i.value.trim();
+      const m = methOf(i.dataset.mname), v = i.value.trim();
       if (!v) { i.value = m.name; return; }
       if (v !== m.name) { m.name = v; done('支付方式已改名'); }
     }));
-    card.querySelectorAll('select[data-mkind]').forEach((i) => i.onchange = () => { S.methods.find((m) => m.id === i.dataset.mkind).kind = i.value; done('支付方式类型已更新'); });
-    card.querySelectorAll('select[data-mdef]').forEach((i) => i.onchange = () => { S.methods.find((m) => m.id === i.dataset.mdef).def = i.value; done('余额归入已更新'); });
+    card.querySelectorAll('select[data-mkind]').forEach((i) => i.onchange = () => { methOf(i.dataset.mkind).kind = i.value; done('支付方式类型已更新'); });
+    card.querySelectorAll('select[data-mdef]').forEach((i) => i.onchange = () => { methOf(i.dataset.mdef).def = i.value; done(`其余改为计入「${catName(i.value)}」`); });
     $('#addM').onclick = () => {
       const id = newId();
-      S.methods.push({ id, name: '新しい支払方法', kind: 'total', def: (E.leafCats(S.cats)[0] || {}).id, rows: [] });
+      S.methods.push({ id, name: '新支付方式', kind: 'total', def: (S.methods[0] || {}).def || (S.cats[0] || {}).id, items: [] });
       done('已添加支付方式');
       const i = $(`input[data-mname="${id}"]`); if (i) { i.focus(); i.select(); }
     };
@@ -1447,22 +1375,22 @@
       const id = b.dataset.delm;
       const n = monthsUsing((k) => k === 't:' + id || k.startsWith(`a:${id}:`));
       if (n) { alert(`该支付方式在 ${n} 个月份中有金额，不能删除（可以改名）。`); return; }
+      if (!confirm(`删除支付方式「${methOf(id).name}」？`)) return;
       S.methods = S.methods.filter((m) => m.id !== id); done('已删除支付方式');
     });
     card.querySelectorAll('input[data-iname]').forEach((i) => i.addEventListener('change', () => {
-      const it = itemsOf().find((x) => x.id === i.dataset.iname), v = i.value.trim();
+      const { it } = mi(i.dataset.iname), v = i.value.trim();
       if (!v) { i.value = it.name; return; }
       if (v !== it.name) { it.name = v; done('项目已改名'); }
     }));
-    card.querySelectorAll('select[data-icat]').forEach((i) => i.onchange = () => { itemsOf().find((x) => x.id === i.dataset.icat).cat = i.value; done(`已改为计入「${catName(i.value)}」`); });
+    card.querySelectorAll('select[data-icat]').forEach((i) => i.onchange = () => { const { it } = mi(i.dataset.icat); it.cat = i.value; done(`「${it.name}」计入「${catPathName(i.value)}」`); });
     card.querySelectorAll('[data-deli]').forEach((b) => b.onclick = () => {
-      const id = b.dataset.deli;
-      const n = monthsUsing((k) => k.startsWith('a:') && k.split(':')[2] === id);
-      if (n) { alert(`该项目在 ${n} 个月份中有金额，不能删除（可以改名或改分类）。`); return; }
-      S.items = itemsOf().filter((x) => x.id !== id);
-      S.methods.forEach((m) => { m.rows = m.rows.filter((r) => r !== id); });
-      done('已删除项目');
+      const { m, it } = mi(b.dataset.deli);
+      const n = monthsUsing((k) => k === `a:${m.id}:${it.id}`);
+      if (!confirm(`删除「${m.name} → ${it.name}」？${n ? `\n${n} 个月份的金额会${m.kind === 'total' ? '归入其余' : '被删除'}（可撤销）。` : ''}`)) return;
+      deleteItem(m.id, it.id); done('已删除项目');
     });
+    card.querySelectorAll('[data-additem]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); openManage(b, 'newitem:' + b.dataset.additem); });
     bindDrag(card);
     if (focusId) { const i = $(`input[data-cat="${focusId}"]`); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); i.select(); } }
   }
@@ -1517,8 +1445,8 @@
     d.months[E.ymAdd(thisYm, -2)].notes.master = '演示：旅行';
     normalize(d);
     for (const ym in d.months) Object.assign(d.months[ym].v, { 'a:aeon:food': 18000, 'a:aeon:beauty': 6000, 'a:paypay:daily': 4000 });
-    d.settings.methods.find((m) => m.id === 'aeon').rows.push('food', 'beauty');
-    d.settings.methods.find((m) => m.id === 'paypay').rows.push('daily');
+    d.settings.methods.find((m) => m.id === 'aeon').items.push({ id: 'food', name: '食費', cat: 'food' }, { id: 'beauty', name: '美容費', cat: 'beauty' });
+    d.settings.methods.find((m) => m.id === 'paypay').items.push({ id: 'daily', name: '日用品', cat: 'daily' });
     return d;
   }
 

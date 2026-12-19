@@ -47,15 +47,15 @@
     { id: 'other', name: 'その他', parent: 'othercat' },
   ];
   const DEFAULT_METHODS = [
-    { id: 'aeon', name: 'イオンVISA', kind: 'total', def: 'living_other', rows: [] },
-    { id: 'seven', name: 'セブンVISA', kind: 'total', def: 'living_other', rows: [] },
-    { id: 'master', name: 'Master_あお', kind: 'total', def: 'living_other', rows: [] },
-    { id: 'vpass', name: 'Vpass', kind: 'total', def: 'living_other', rows: [] },
-    { id: 'paypay', name: 'Paypay', kind: 'total', def: 'living_other', rows: [] },
-    { id: 'cash', name: '現金', kind: 'total', def: 'living_other', rows: [] },
-    { id: 'jcb', name: 'JCB_MIZUHO', kind: 'total', def: 'living_other', rows: [] },
-    { id: 'hu', name: '胡 (711)', kind: 'total', def: 'living_other', rows: [] },
-    { id: 'bank', name: '口座引落・その他', kind: 'items', def: 'living_other', rows: [] },
+    { id: 'aeon', name: 'イオンVISA', kind: 'total', def: 'living_other', items: [] },
+    { id: 'seven', name: 'セブンVISA', kind: 'total', def: 'living_other', items: [] },
+    { id: 'master', name: 'Master_あお', kind: 'total', def: 'living_other', items: [] },
+    { id: 'vpass', name: 'Vpass', kind: 'total', def: 'living_other', items: [] },
+    { id: 'paypay', name: 'Paypay', kind: 'total', def: 'living_other', items: [] },
+    { id: 'cash', name: '現金', kind: 'total', def: 'living_other', items: [] },
+    { id: 'jcb', name: 'JCB_MIZUHO', kind: 'total', def: 'living_other', items: [] },
+    { id: 'hu', name: '胡 (711)', kind: 'total', def: 'living_other', items: [] },
+    { id: 'bank', name: '口座引落・その他', kind: 'items', def: 'living_other', items: [] },
   ];
   const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -104,12 +104,8 @@
     while (n.children.length) n = n.children[0];
     return n.id;
   }
-  // 支出项目（只出现在支付方式下，有自己的名称，金额计入它的分类）
-  function itemMap(s) { return Object.fromEntries(((s && s.items) || []).map((i) => [i.id, i])); }
-  // 行 id（项目或分类）→ 显示名称
-  function refName(s, id) { const it = itemMap(s)[id]; if (it) return it.name; const c = (s.cats || []).find((x) => x.id === id); return c ? c.name : id; }
-  // 行 id → 归入的分类 id
-  function refCat(s, id) { const it = itemMap(s)[id]; return it ? it.cat : id; }
+  // 支出项目：每个支付方式下的一行（如 イオンVISA → fit365），有自己的名称，归入任意一级分类
+  function itemOf(s, mid, id) { const m = (s.methods || []).find((x) => x.id === mid); return m ? (m.items || []).find((i) => i.id === id) || null : null; }
   // 从顶级到自身的祖先链（含自身）
   function catPath(cats, id) {
     const by = Object.fromEntries(cats.map((c) => [c.id, c]));
@@ -123,35 +119,31 @@
   function computeMonth(v, prev, s) {
     const g = (k) => n(v[k]);
     const cats = s.cats, methods = s.methods;
-    const leaves = leafCats(cats);
-    const leafIds = new Set(leaves.map((c) => c.id));
-    const fallback = leaves[0] ? leaves[0].id : null;
-    const items = itemMap(s);
+    const catIds = new Set(cats.map((c) => c.id));
+    const roots = catTree(cats);
+    const fallback = roots[0] ? roots[0].id : null;
     const r = {};
     r.prevRemain = prev.remain;
     r.base = g('age') + g('edu') + g('duty') + g('skill') + g('base_other');
     r.gross = r.base + g('overtime') + g('adjust_in') + g('bonus') + g('perf');
     r.takehome = r.gross - g('tax') - g('social') - g('union') + g('commute');
 
-    // 支付方式 → 分类
-    const catSum = {}; const byCat = {};
-    leaves.forEach((c) => { catSum[c.id] = 0; byCat[c.id] = {}; });
+    // 支付方式 → 项目 → 分类（金额只挂在项目上；分类合计 = 其下所有项目 + 卡的余额）
+    const direct = {}; const byCat = {};
     const add = (cid, mid, amt) => {
       if (!amt) return;
-      if (items[cid]) cid = items[cid].cat;   // 支出项目 → 它归入的分类
-      if (!leafIds.has(cid)) {
-        // 有下级的分类（之后加了下级）→ 第一个最下级分类；不存在的分类 → 第一个可用分类
-        cid = firstLeaf(cats, cid) || fallback;
-      }
+      if (!catIds.has(cid)) cid = fallback;   // 分类已不存在 → 第一个顶级分类
       if (cid == null) return;
-      catSum[cid] += amt; byCat[cid][mid] = (byCat[cid][mid] || 0) + amt;
+      direct[cid] = (direct[cid] || 0) + amt;
+      (byCat[cid] = byCat[cid] || {})[mid] = (byCat[cid][mid] || 0) + amt;
     };
     let spend = 0;
-    const prefixLen = (mid) => `a:${mid}:`.length;
     for (const m of methods) {
+      const pre = `a:${m.id}:`;
+      const its = Object.fromEntries((m.items || []).map((i) => [i.id, i]));
       let alloc = 0;
       for (const k in v) {
-        if (k.startsWith(`a:${m.id}:`) && has(v, k)) { const cid = k.slice(prefixLen(m.id)); alloc += v[k]; add(cid, m.id, v[k]); }
+        if (k.startsWith(pre) && has(v, k)) { const x = k.slice(pre.length); alloc += v[k]; add(its[x] ? its[x].cat : x, m.id, v[k]); }
       }
       const total = m.kind === 'total' && has(v, `t:${m.id}`) ? v[`t:${m.id}`] : alloc;
       const rem = total - alloc;
@@ -159,9 +151,8 @@
       r[`m:${m.id}`] = total; r[`rem:${m.id}`] = m.kind === 'total' ? rem : 0;
       spend += total;
     }
-    // 每个分类 = 其下所有最下级分类之和
-    const tot = (nd) => (r[`c:${nd.id}`] = nd.children.length ? nd.children.reduce((a, c) => a + tot(c), 0) : (catSum[nd.id] || 0));
-    catTree(cats).forEach(tot);
+    const tot = (nd) => (r[`c:${nd.id}`] = (direct[nd.id] || 0) + nd.children.reduce((a, c) => a + tot(c), 0));
+    roots.forEach(tot);
     r.byCat = byCat;
     r.spend = spend;
     r.saving = g('mizuho') + g('nisa_t') + g('nisa_g');
@@ -222,15 +213,11 @@
     L.push({ addCat: true });
 
     L.push({ h: '支払方法別（入力）' });
-    const cname = (id) => (s.cats.find((c) => c.id === id) || {}).name || '?';
     s.methods.forEach((m) => {
       if (m.kind === 'total') L.push({ i: `t:${m.id}`, l: `${m.name}（合計・請求額）`, cls: 'card strong', method: m.id });
       else L.push({ c: `m:${m.id}`, l: `${m.name}（合計）`, cls: 'card strong sum', method: m.id });
-      const items = itemMap(s);
-      // 支付方式下的行：支出项目（自己的名称 + 归入分类）或直接是分类
-      (m.rows || []).forEach((x) => { const it = items[x];
-        L.push({ i: `a:${m.id}:${x}`, l: `→ ${it ? it.name : cname(x)}`, lvl: 1, method: m.id, cat: it ? it.cat : x, rid: x, item: it ? x : null }); });
-      if (m.kind === 'total') L.push({ c: `rem:${m.id}`, l: `→ ${cname(m.def)}（残り自動）`, lvl: 1, cls: 'rem', method: m.id, cat: m.def, remOf: m.id });
+      (m.items || []).forEach((it) => L.push({ i: `a:${m.id}:${it.id}`, l: `→ ${it.name}`, lvl: 1, method: m.id, cat: it.cat, rid: it.id, item: it.id }));
+      if (m.kind === 'total') L.push({ c: `rem:${m.id}`, l: '→ 未分配（余额自动）', lvl: 1, cls: 'rem', method: m.id, cat: m.def, remOf: m.id });
       L.push({ addRow: m.id, lvl: 1 });
     });
     L.push({ addMethod: true });
@@ -278,7 +265,39 @@
     return out;
   }
   function migrate(d) {
-    if (d.version >= 2) return d;
+    if (!(d.version >= 2)) migrate2(d);
+    if (d.version < 3) migrate3(d);
+    return d;
+  }
+  // v2 → v3：支付方式下的行全部变成「项目」（id 不变，金额 key 不变）；
+  // 旧规则「有下级的分类 → 第一个最下级分类」在这里一次性落实，保证所有合计不变
+  function migrate3(d) {
+    const s = d.settings = d.settings || {};
+    const cats = s.cats = s.cats || clone(DEFAULT_CATS);
+    const exists = new Set(cats.map((c) => c.id));
+    const leaf0 = (leafCats(cats)[0] || {}).id;
+    const fixCat = (id) => (exists.has(id) ? firstLeaf(cats, id) || id : leaf0);
+    const global = Object.fromEntries((s.items || []).map((i) => [i.id, i]));
+    (s.methods = s.methods || clone(DEFAULT_METHODS)).forEach((m) => {
+      const ids = [...(m.rows || [])];
+      const pre = `a:${m.id}:`;
+      for (const ym in d.months || {}) {
+        const mo = d.months[ym];
+        [mo.v, mo.plan].forEach((v) => { if (v) for (const k in v) if (k.startsWith(pre) && !ids.includes(k.slice(pre.length))) ids.push(k.slice(pre.length)); });
+      }
+      m.items = ids.map((id) => {
+        if (global[id]) return { id, name: global[id].name, cat: fixCat(global[id].cat) };
+        const c = cats.find((x) => x.id === id);
+        return { id, name: c ? c.name : id, cat: fixCat(id) };
+      });
+      delete m.rows;
+      if (m.kind === 'total' || m.def) m.def = fixCat(m.def);
+    });
+    delete s.items;
+    d.version = 3;
+    return d;
+  }
+  function migrate2(d) {
     d.settings = d.settings || {};
     d.settings.cats = clone(DEFAULT_CATS);
     d.settings.methods = clone(DEFAULT_METHODS);
@@ -296,6 +315,7 @@
     const order = d.settings.cats.map((c) => c.id);
     d.settings.methods.forEach((m) => {
       m.rows = order.filter((cid) => used[`a:${m.id}:${cid}`]);
+      delete m.items;
     });
     d.version = 2;
     return d;
@@ -305,7 +325,7 @@
       targets: { remain: 1000000, mizuho: 1000000, nisaV: 2800000 }, cats: clone(DEFAULT_CATS), methods: clone(DEFAULT_METHODS) };
   }
 
-  const api = { INPUTS, OVERRIDES, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop, catFlat, catNode, catDesc, firstLeaf, catPath, itemMap, refName, refCat,
+  const api = { INPUTS, OVERRIDES, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop, catFlat, catNode, catDesc, firstLeaf, catPath, itemOf,
     migrate, defaultSettings, ymAdd, ymRange, fiscalYear };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

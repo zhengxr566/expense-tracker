@@ -205,7 +205,19 @@ table.sheet { border-collapse: separate; border-spacing: 0; width: max-content; 
 .sheet tr.strong td { font-weight: 650; }
 .sheet tr.total td { border-top: 1px solid var(--text-3); }
 .sheet .lab { padding-left: 14px; }
-.sheet .lvl1 { padding-left: 30px; } .sheet .lvl2 { padding-left: 46px; } .sheet .lvl3 { padding-left: 62px; color: var(--text-2); }
+.sheet .lvl1 { padding-left: 30px; } .sheet .lvl2 { padding-left: 46px; } .sheet .lvl3 { padding-left: 62px; } .sheet .lvl4 { padding-left: 78px; } .sheet .lvl5 { padding-left: 94px; }
+.sheet tr:not(.card):not(.sum) .lvl3 { color: var(--text-2); }
+/* 拖动排序 */
+.grip { display: inline-block; width: 14px; margin-left: -14px; color: var(--text-3); cursor: grab; opacity: 0; font-size: 12px; user-select: none; }
+.sheet tr:hover .grip, .cat-ed .grip, .meth-ed .grip { opacity: 1; }
+.grip:hover { color: var(--accent); }
+.grip:active { cursor: grabbing; }
+.grip { touch-action: none; }
+.dragging { opacity: .45; }
+.drop-before > td, .drop-before { box-shadow: inset 0 2px 0 var(--accent) !important; }
+.drop-after > td, .drop-after { box-shadow: inset 0 -2px 0 var(--accent) !important; }
+.drop-inside > td, .drop-inside { background-color: var(--accent-soft) !important; }
+.drop-inside > td.lab, .drop-inside .catname { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .sheet .neg-lab::before { content: "−"; color: var(--text-3); margin-right: 3px; }
 .sheet td.auto { color: var(--text-3); font-style: italic; }
 .sheet td.ov { color: var(--ov); font-weight: 650; }
@@ -291,9 +303,10 @@ table.list { border-collapse: collapse; width: 100%; font-size: 13px; }
 .in { padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); min-width: 0; flex: 1; }
 input.in.strong { font-weight: 650; }
 .list td .in { width: 100%; }
-.cat-ed .cat-top { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; margin-bottom: 8px; }
-.cat-ed .row { margin: 3px 0; flex-wrap: nowrap; }
-.cat-child { padding-left: 14px; }
+.cat-ed .row, .meth-ed .row { margin: 0; flex-wrap: nowrap; gap: 6px; }
+.catnode, .methnode { padding: 3px 0; border-radius: 6px; }
+.methnode { padding: 5px 0; border-bottom: 1px solid var(--line-soft); }
+.cat-ed .grip, .meth-ed .grip { margin-left: 0; width: 16px; font-size: 14px; text-align: center; }
 .empty { text-align: center; padding: 64px 20px; }
 .empty p { color: var(--text-2); max-width: 560px; margin: 10px auto 22px; line-height: 1.7; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 10px; z-index: 99; font-size: 13px; box-shadow: var(--shadow-lg); }
@@ -315,7 +328,7 @@ input.in.strong { font-weight: 650; }
 .mrow { display: flex; align-items: center; gap: 8px; padding: 0 14px; min-height: 44px; border-top: 1px solid var(--line-soft); }
 .mrow .ml { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mrow .mv { font-variant-numeric: tabular-nums; text-align: right; }
-.mrow.l1 .ml { padding-left: 14px; } .mrow.l2 .ml { padding-left: 28px; } .mrow.l3 .ml { padding-left: 42px; color: var(--text-2); }
+.mrow.l1 .ml { padding-left: 14px; } .mrow.l2 .ml { padding-left: 28px; } .mrow.l3 .ml { padding-left: 42px; color: var(--text-2); } .mrow.l4 .ml { padding-left: 56px; } .mrow.l5 .ml { padding-left: 70px; }
 .mrow.strong { font-weight: 650; }
 .mrow.v { cursor: pointer; }
 .mrow.v:active { background: var(--surface-2); }

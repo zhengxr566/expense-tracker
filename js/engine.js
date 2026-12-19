@@ -70,16 +70,49 @@
   function ymRange(a, b) { const r = []; for (let x = a; x <= b; x = ymAdd(x, 1)) r.push(x); return r; }
   function fiscalYear(ym) { const [y, m] = ym.split('-').map(Number); return m >= 4 ? y : y - 1; }
 
-  // ---- 分类树工具 ----
+  // ---- 分类树工具（任意层级；同级顺序 = cats 数组中的顺序）----
   function catTree(cats) {
-    const tops = cats.filter((c) => !c.parent);
-    return tops.map((t) => ({ ...t, children: cats.filter((c) => c.parent === t.id) }));
+    const ids = new Set(cats.map((c) => c.id));
+    const kids = {};
+    cats.forEach((c) => { const p = c.parent && c.parent !== c.id && ids.has(c.parent) ? c.parent : ''; (kids[p] = kids[p] || []).push(c); });
+    const seen = new Set();
+    const build = (c, depth) => {
+      seen.add(c.id);
+      return { ...c, depth, children: (kids[c.id] || []).filter((x) => !seen.has(x.id)).map((x) => build(x, depth + 1)) };
+    };
+    const roots = (kids[''] || []).map((c) => build(c, 0));
+    cats.forEach((c) => { if (!seen.has(c.id)) roots.push(build({ ...c, parent: null }, 0)); });   // 循环引用 → 当作顶级
+    return roots;
   }
-  // 可分配的分类 = 小分類 + 没有小分類的大分類
-  function leafCats(cats) {
-    return catTree(cats).flatMap((t) => (t.children.length ? t.children : [t]));
+  // 深度优先展开：[{...cat, depth, children}]
+  function catFlat(cats) {
+    const out = [];
+    const walk = (n) => { out.push(n); n.children.forEach(walk); };
+    catTree(cats).forEach(walk);
+    return out;
   }
-  function catTop(cats, id) { const c = cats.find((x) => x.id === id); return c ? (c.parent || c.id) : null; }
+  // 可分配的分类 = 没有下级的分类
+  function leafCats(cats) { return catFlat(cats).filter((n) => !n.children.length); }
+  function catNode(cats, id) { return catFlat(cats).find((n) => n.id === id) || null; }
+  // 自身 + 所有下级的 id
+  function catDesc(cats, id) {
+    const n = catNode(cats, id); if (!n) return [id];
+    const out = []; const walk = (x) => { out.push(x.id); x.children.forEach(walk); }; walk(n); return out;
+  }
+  function firstLeaf(cats, id) {
+    let n = catNode(cats, id); if (!n) return null;
+    while (n.children.length) n = n.children[0];
+    return n.id;
+  }
+  // 从顶级到自身的祖先链（含自身）
+  function catPath(cats, id) {
+    const by = Object.fromEntries(cats.map((c) => [c.id, c]));
+    const out = []; const seen = new Set();
+    let c = by[id];
+    while (c && !seen.has(c.id)) { seen.add(c.id); out.unshift(c); c = c.parent ? by[c.parent] : null; }
+    return out;
+  }
+  function catTop(cats, id) { const p = catPath(cats, id); return p.length ? p[0].id : null; }
 
   function computeMonth(v, prev, s) {
     const g = (k) => n(v[k]);
@@ -99,9 +132,8 @@
     const add = (cid, mid, amt) => {
       if (!amt) return;
       if (!leafIds.has(cid)) {
-        // 大分類（之后加了小分類）→ 第一个小分類；不存在的分类 → 第一个可用分类
-        const child = cats.find((c) => c.parent === cid);
-        cid = child ? child.id : fallback;
+        // 有下级的分类（之后加了下级）→ 第一个最下级分类；不存在的分类 → 第一个可用分类
+        cid = firstLeaf(cats, cid) || fallback;
       }
       if (cid == null) return;
       catSum[cid] += amt; byCat[cid][mid] = (byCat[cid][mid] || 0) + amt;
@@ -119,8 +151,9 @@
       r[`m:${m.id}`] = total; r[`rem:${m.id}`] = m.kind === 'total' ? rem : 0;
       spend += total;
     }
-    leaves.forEach((c) => { r[`c:${c.id}`] = catSum[c.id]; });
-    catTree(cats).forEach((t) => { r[`c:${t.id}`] = t.children.length ? t.children.reduce((a, c) => a + catSum[c.id], 0) : catSum[t.id]; });
+    // 每个分类 = 其下所有最下级分类之和
+    const tot = (nd) => (r[`c:${nd.id}`] = nd.children.length ? nd.children.reduce((a, c) => a + tot(c), 0) : (catSum[nd.id] || 0));
+    catTree(cats).forEach(tot);
     r.byCat = byCat;
     r.spend = spend;
     r.saving = g('mizuho') + g('nisa_t') + g('nisa_g');
@@ -177,10 +210,7 @@
 
     L.push({ h: '支出（分類別・自動集計）' });
     L.push({ c: 'spend', l: '支出合計', cls: 'sum strong total' });
-    catTree(s.cats).forEach((t) => {
-      L.push({ c: `c:${t.id}`, l: t.name, cls: 'sum strong', cat: t.id });
-      t.children.forEach((c) => L.push({ c: `c:${c.id}`, l: c.name, cls: 'sum', lvl: 1, cat: c.id }));
-    });
+    catFlat(s.cats).forEach((nd) => L.push({ c: `c:${nd.id}`, l: nd.name, cls: nd.depth ? 'sum' : 'sum strong', lvl: nd.depth, cat: nd.id }));
     L.push({ addCat: true });
 
     L.push({ h: '支払方法別（入力）' });
@@ -264,7 +294,7 @@
       targets: { remain: 1000000, mizuho: 1000000, nisaV: 2800000 }, cats: clone(DEFAULT_CATS), methods: clone(DEFAULT_METHODS) };
   }
 
-  const api = { INPUTS, OVERRIDES, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop,
+  const api = { INPUTS, OVERRIDES, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop, catFlat, catNode, catDesc, firstLeaf, catPath,
     migrate, defaultSettings, ymAdd, ymRange, fiscalYear };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

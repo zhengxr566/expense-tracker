@@ -401,3 +401,16 @@ input.in.strong { font-weight: 650; }
 .pop .delbox { margin-top: 10px; border-top: 1px solid var(--line-soft); padding-top: 8px; }
 .pop .delbox summary { cursor: pointer; color: var(--neg); font-size: 12px; }
 .itemrow .rem-lab { flex: 1 1 40%; border-style: dashed; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 项目栏：名称和分类标签按需缩短（…），拖动把手和 ✎ 始终可见 */
+.sheet td.lab .lw { display: flex; align-items: center; min-width: 0; }
+.sheet td.lab .lw > * { flex: none; }
+.sheet td.lab .lw > .lt { flex: 0 1 auto; min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; }
+.sheet td.lab .lw > .catbadge { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sheet td.lab .lw > .mng { margin-left: auto; padding-left: 6px; }
+.sheet.measuring td.lab .lw { width: max-content; }
+.sheet.measuring td.lab .lw > * { flex-shrink: 0; min-width: auto; }
+.sheet.measuring td.lab .mng { opacity: 1; }
+.sheet td.lab .lw > .tri:empty { flex: 0 1 14px; min-width: 0; }
+.sheet td.lab .lw > .lt { min-width: 1em; }
+.sheet.narrowlab:not(.measuring) td.lab .catbadge { display: none; }

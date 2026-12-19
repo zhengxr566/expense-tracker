@@ -258,7 +258,7 @@
       if (row.h) {
         const key = 's:' + row.h;
         secCollapsed = !!ui.collapsed[key]; hideBelow = null;
-        return `<tr class="h"><td class="lab tg" data-tg="${esc(key)}"><span class="tri">${secCollapsed ? '▸' : '▾'}</span>${esc(row.hl)}<button class="mng" data-mng="${esc('label:' + row.lk)}" title="改名">✎</button></td>${cols.map((ym) => `<td class="${nowCls(ym)}"></td>`).join('')}<td class="yr"></td></tr>`;
+        return `<tr class="h"><td class="lab tg" data-tg="${esc(key)}"><div class="lw"><span class="tri">${secCollapsed ? '▸' : '▾'}</span><span class="lt">${esc(row.hl)}</span><button class="mng" data-mng="${esc('label:' + row.lk)}" title="改名">✎</button></div></td>${cols.map((ym) => `<td class="${nowCls(ym)}"></td>`).join('')}<td class="yr"></td></tr>`;
       }
       if (secCollapsed) return '';
       const lv = row.lvl || 0;
@@ -327,7 +327,7 @@
       const shown = row.method && row.i && row.i.startsWith('a:') ? esc(label.replace(/^→ /, '')) : esc(label);
       const dnd = dragSpecOf(row);
       const grip = dnd ? `<span class="grip" data-drag="${esc(dnd)}" title="拖动调整顺序${dnd.startsWith('cat:') ? '（拖到另一分类的中间 = 放到它下面）' : ''}">⠿</span>` : '';
-      return `<tr class="${cls}" data-rk="${esc(rowKey(row))}" ${dnd ? `data-drop="${esc(dnd)}"` : ''}><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''} ${isParent ? 'tg' : ''}" ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''} title="${esc(label)}${isParent ? '（点击折叠/展开）' : ''}">${grip}${tri}${row.method && row.i && row.i.startsWith('a:') ? '<span class="arrow">→</span>' : ''}${shown}${badge}${mbtn}</td>${cells}${yrCell}</tr>`;
+      return `<tr class="${cls}" data-rk="${esc(rowKey(row))}" ${dnd ? `data-drop="${esc(dnd)}"` : ''}><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''} ${isParent ? 'tg' : ''}" ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''} title="${esc(label)}${isParent ? '（点击折叠/展开）' : ''}"><div class="lw">${grip}${tri}${row.method && row.i && row.i.startsWith('a:') ? '<span class="arrow">→</span>' : ''}<span class="lt">${shown}</span>${badge}${mbtn}</div></td>${cells}${yrCell}</tr>`;
     }).join('');
 
     app.innerHTML = `
@@ -345,7 +345,7 @@
         <span id="selInfo" class="muted small" style="margin-left:auto"></span>
         <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span style="color:var(--ov)">●</span> 余额实绩 · <i>斜体</i> 自动计算</div>
       </div>
-      <div class="tbl-wrap"><table class="sheet" style="--labw:${ui.labW || 260}px">
+      <div class="tbl-wrap"><table class="sheet${(ui.labW || 260) < 200 ? ' narrowlab' : ''}" style="--labw:${ui.labW || 260}px">
         <thead><tr><th class="lab">项目<span class="colresize" title="拖动调整宽度 · 双击自动适应"></span></th>${head}<th class="yr">年度合计</th></tr></thead>
         <tbody>${body}</tbody></table></div>
       </div>
@@ -396,7 +396,7 @@
   function bindLabResize(table) {
     const h = table && table.querySelector('.colresize'); if (!h) return;
     const clamp = (w) => Math.round(Math.max(120, Math.min(640, w)));
-    const setW = (w) => table.style.setProperty('--labw', clamp(w) + 'px');
+    const setW = (w) => { table.style.setProperty('--labw', clamp(w) + 'px'); table.classList.toggle('narrowlab', clamp(w) < 200); };
     h.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
       h.setPointerCapture(e.pointerId);
@@ -414,10 +414,10 @@
       e.stopPropagation();
       // 先缩到最窄，让每个项目名都溢出，scrollWidth 即为完整宽度（含缩进和按钮）
       setW(0);
-      table.querySelectorAll('tbody td.lab .mng').forEach((b) => { b.style.opacity = 1; });
+      table.classList.add('measuring');   // 内容不收缩，按完整宽度测量
       let max = 0;
       table.querySelectorAll('tbody td.lab').forEach((td) => { max = Math.max(max, td.scrollWidth); });
-      table.querySelectorAll('tbody td.lab .mng').forEach((b) => { b.style.opacity = ''; });
+      table.classList.remove('measuring');
       max += 4;
       ui.labW = clamp(max); saveUi(); setW(ui.labW);
       toast(`项目栏宽度：${ui.labW}px`);
@@ -604,11 +604,37 @@
     });
   }
 
+  // 弹出框始终完整显示在画面内：优先在按钮下方，放不下就放上方，再不行就贴着画面边缘；太高则框内滚动
+  let popAnchor = null, popRect = null;
+  function anchorRect() {
+    if (editing) { const td = cellOf(editing.ym, editing.k); if (td) return td.getBoundingClientRect(); }
+    if (popAnchor && popAnchor.isConnected) { const r = popAnchor.getBoundingClientRect(); if (r.width || r.height) return r; }
+    return popRect;
+  }
+  function placePop() {
+    const p = $('#pop'); if (p.hidden) return;
+    if (isNarrow()) { p.style.maxHeight = ''; return; }   // 手机：底部弹出
+    const r = anchorRect(); if (!r) return;
+    const vw = document.documentElement.clientWidth, vh = window.innerHeight, m = 8;
+    p.style.maxHeight = (vh - 2 * m) + 'px'; p.style.overflowY = 'auto';
+    const pw = p.offsetWidth, ph = p.offsetHeight;
+    let left = r.left;
+    if (left + pw > vw - m) left = r.right - pw;
+    left = Math.max(m, Math.min(left, vw - pw - m));
+    let top = r.bottom + 4;
+    if (top + ph > vh - m) { const above = r.top - 4 - ph; top = above >= m ? above : Math.max(m, vh - m - ph); }
+    p.style.left = left + window.scrollX + 'px';
+    p.style.top = top + window.scrollY + 'px';
+  }
+  // 内容变化（展开删除框、新建分类等）或窗口变化时重新定位
+  new ResizeObserver(() => placePop()).observe($('#pop'));
+  ['toggle', 'change', 'input'].forEach((ev) => $('#pop').addEventListener(ev, () => setTimeout(placePop, 0), true));
+  window.addEventListener('resize', placePop);
+  window.addEventListener('scroll', () => { if (!$('#pop').hidden) placePop(); }, { passive: true });
   function showPop(anchor, html) {
     const p = $('#pop'); p.innerHTML = html; p.hidden = false; editing = null;
-    const r = anchor.getBoundingClientRect();
-    p.style.left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 320)) + 'px';
-    p.style.top = r.bottom + window.scrollY + 4 + 'px';
+    popAnchor = anchor; popRect = anchor.getBoundingClientRect();
+    placePop();
     const f = p.querySelector('input,select'); if (f) { f.focus({ preventScroll: true }); if (f.select) f.select(); }
     p.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = p.querySelector('.btn.primary'); if (b) b.click(); } }));
     return p;
@@ -740,7 +766,7 @@
 
   // ---------------------------------------------------------------- popover editor
   let editing = null;   // { ym, k }
-  function closePop() { const p = $('#pop'); p.hidden = true; p.innerHTML = ''; editing = null; }
+  function closePop() { const p = $('#pop'); p.hidden = true; p.innerHTML = ''; editing = null; popAnchor = null; popRect = null; }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
   document.addEventListener('mousedown', (e) => { const p = $('#pop'); if (!p.hidden && !p.contains(e.target) && !e.target.closest('td.v,button.mng,button[data-new],button[data-newitem]')) closePop(); });
   const cellOf = (ym, k) => document.querySelector(`td.v[data-ym="${ym}"][data-k="${CSS.escape(k)}"]`);
@@ -760,14 +786,7 @@
   }
   function positionPop() {
     if (!editing) return;
-    const td = cellOf(editing.ym, editing.k); const p = $('#pop');
-    if (!td) return;
-    const r = td.getBoundingClientRect();
-    const pw = p.offsetWidth || 300;
-    let left = r.left + window.scrollX;
-    if (left + pw > window.scrollX + document.documentElement.clientWidth - 10) left = r.right + window.scrollX - pw;
-    p.style.left = Math.max(8, left) + 'px';
-    p.style.top = r.bottom + window.scrollY + 4 + 'px';
+    placePop();
   }
   function flash(ym, k) { const td = cellOf(ym, k); if (td) { td.classList.add('flash'); setTimeout(() => td.classList.remove('flash'), 900); } }
 

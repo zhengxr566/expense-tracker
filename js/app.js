@@ -240,7 +240,7 @@
       return `<th class="colhead ${fc ? 'fc' : ''}${ym === thisYm ? ' now' : ''}" data-ym="${ym}" title="点击切换 实绩/预测"><span class="m">${+ym.slice(5)}月</span><span class="pill ${fc ? 'forecast' : 'actual'}">${fc ? '预测' : '实绩'}</span></th>`;
     }).join('');
 
-    const sumable = (row) => !(row.cls || '').includes('bal') && !row.ov && row.i !== 'profit' && !(row.i || '').startsWith('ov_');
+    const sumable = (row) => !(row.cls || '').includes('bal') && !(row.ov || '').startsWith('ov_') && row.i !== 'profit' && !(row.i || '').startsWith('ov_');
     const S = data.settings;
     const catName = (id) => (S.cats.find((c) => c.id === id) || {}).name || id;
     const methodName = (id) => (S.methods.find((m) => m.id === id) || {}).name || id;
@@ -298,6 +298,7 @@
             kls += ' ovable';
             attrs = `data-ym="${ym}" data-k="${row.ov}" data-calc="${row.c}" data-raw="${Math.round(val * 100) / 100}"`;
             if (typeof m.v[row.ov] === 'number') kls += ' ov';
+            else if (row.ov.startsWith('ov:')) kls += ' calc';
             note = m.notes[row.ov];
           } else { kls += ' calc'; attrs = `data-ym="${ym}" data-raw="${Math.round(val * 100) / 100}"`; }
         }
@@ -305,7 +306,7 @@
         if (val < 0) kls += ' neg';
         if (!val) kls += ' zero';
         yr += val;
-        const title = [note, kls.includes(' ov') ? '余额实绩值（覆盖计算值）' : '', kls.includes('auto') ? row.hint : '', kls.includes('from-plan') ? '仍是预测时的计划值' : ''].filter(Boolean).join(' · ');
+        const title = [note, kls.includes(' ov') ? (row.ov.startsWith('ov_') ? '余额实绩值（覆盖计算值）' : '手动填写（覆盖计算值，清空恢复自动）') : '', kls.includes('auto') ? row.hint : '', kls.includes('from-plan') ? '仍是预测时的计划值' : ''].filter(Boolean).join(' · ');
         return `<td class="${kls}" ${attrs} ${title ? `title="${esc(title)}"` : ''}>${val ? plain(val) : '–'}</td>`;
       }).join('');
       // 隐藏空行：全年度为 0 的叶子行（余额与合计行除外）
@@ -343,7 +344,7 @@
         <span class="seg" style="margin-left:8px"><button id="expAll">全部展开</button><button id="colAll">全部折叠</button></span>
         <label class="chk"><input type="checkbox" id="hideEmpty" ${ui.hideEmpty ? 'checked' : ''}> 隐藏空行</label>
         <span id="selInfo" class="muted small" style="margin-left:auto"></span>
-        <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span style="color:var(--ov)">●</span> 余额实绩 · <i>斜体</i> 自动计算</div>
+        <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span class="legend-swatch in"></span>输入 · <span class="legend-swatch calc"></span>自动计算（也可填写覆盖） · <span style="color:var(--ov)">●</span> 已手动覆盖（<kbd>Del</kbd> 恢复自动） · <i>斜体</i> 自动计算</div>
       </div>
       <div class="tbl-wrap"><table class="sheet${(ui.labW || 260) < 200 ? ' narrowlab' : ''}" style="--labw:${ui.labW || 260}px">
         <thead><tr><th class="lab">项目<span class="colresize" title="拖动调整宽度 · 双击自动适应"></span></th>${head}<th class="yr">年度合计</th></tr></thead>
@@ -360,7 +361,7 @@
     $('#fySel').onchange = (e) => { view.fy = +e.target.value; render(); };
     $('#addFc').onclick = extendForecast;
     // 折叠
-    app.querySelectorAll('[data-tg]').forEach((td) => td.addEventListener('click', (e) => {
+    app.querySelectorAll('.sheet [data-tg]').forEach((td) => td.addEventListener('click', (e) => {   // 手机月卡片另有处理
       if (e.target.closest('button,select')) return;
       const k = td.dataset.tg; if (ui.collapsed[k]) delete ui.collapsed[k]; else ui.collapsed[k] = true;
       saveUi(); render();
@@ -613,7 +614,13 @@
   }
   function placePop() {
     const p = $('#pop'); if (p.hidden) return;
-    if (isNarrow()) { p.style.maxHeight = ''; return; }   // 手机：底部弹出
+    if (isNarrow()) {   // 手机：底部弹出；软键盘弹出时贴在键盘上方，不被遮住
+      const vv = window.visualViewport;
+      if (vv) { const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop); p.style.bottom = kb + 'px'; p.style.maxHeight = Math.round(vv.height * 0.85) + 'px'; }
+      else { p.style.bottom = ''; p.style.maxHeight = ''; }
+      return;
+    }
+    p.style.bottom = '';
     const r = anchorRect(); if (!r) return;
     const vw = document.documentElement.clientWidth, vh = window.innerHeight, m = 8;
     p.style.maxHeight = (vh - 2 * m) + 'px'; p.style.overflowY = 'auto';
@@ -622,7 +629,8 @@
     if (left + pw > vw - m) left = r.right - pw;
     left = Math.max(m, Math.min(left, vw - pw - m));
     let top = r.bottom + 4;
-    if (top + ph > vh - m) { const above = r.top - 4 - ph; top = above >= m ? above : Math.max(m, vh - m - ph); }
+    if (top + ph > vh - m) { const above = r.top - 4 - ph; top = above >= m ? above : vh - m - ph; }
+    top = Math.max(m, Math.min(top, vh - m - ph));   // 格子滚出画面时，框也始终留在画面内
     p.style.left = left + window.scrollX + 'px';
     p.style.top = top + window.scrollY + 'px';
   }
@@ -630,7 +638,9 @@
   new ResizeObserver(() => placePop()).observe($('#pop'));
   ['toggle', 'change', 'input'].forEach((ev) => $('#pop').addEventListener(ev, () => setTimeout(placePop, 0), true));
   window.addEventListener('resize', placePop);
-  window.addEventListener('scroll', () => { if (!$('#pop').hidden) placePop(); }, { passive: true });
+  if (window.visualViewport) { window.visualViewport.addEventListener('resize', placePop); window.visualViewport.addEventListener('scroll', placePop); }
+  // 页面或表格内部滚动时都重新定位（capture 才能收到表格容器的 scroll）
+  document.addEventListener('scroll', () => { if (!$('#pop').hidden) placePop(); }, { passive: true, capture: true });
   function showPop(anchor, html) {
     const p = $('#pop'); p.innerHTML = html; p.hidden = false; editing = null;
     popAnchor = anchor; popRect = anchor.getBoundingClientRect();
@@ -793,7 +803,8 @@
   function openEditor(td) {
     const ym = td.dataset.ym, k = td.dataset.k, calcKey = td.dataset.calc;
     const m = data.months[ym];
-    const isOv = k.startsWith('ov_');
+    const isOv = k.startsWith('ov_') || k.startsWith('ov:');
+    const isBal = k.startsWith('ov_');
     const row = E.buildLayout(data.settings).find((r) => r.i === k || r.ov === k) || {};
     const label = row.l || E.INPUTS[k] || k;
     const cur = typeof m.v[k] === 'number' ? m.v[k] : '';
@@ -801,7 +812,9 @@
     const prevM = data.months[E.ymAdd(ym, -1)];
     const prevV = prevM && typeof prevM.v[k] === 'number' ? prevM.v[k] : null;
     const p = $('#pop');
-    const autoInfo = isOv ? `计算值：${yen(calc.res[ym][calcKey])}。填写实际余额后，以后各月从该值继续计算；留空 = 按公式计算。`
+    const isSet = typeof m.v[k] === 'number';
+    const autoInfo = isBal ? `${isSet ? '已手动填写' : `计算值：${yen(calc.res[ym][calcKey])}`}。填写实际余额后，以后各月从该值继续计算；留空 = 按公式计算。`
+      : isOv ? `${isSet ? '已手动填写，覆盖了公式' : `当前计算值：${yen(calc.res[ym][calcKey])}`}。填写后用这个数代替公式（依赖它的合计也跟着变）；留空 = 恢复自动计算。`
       : row.auto ? `留空 = 自动（${row.hint}），当前 ${yen(calc.res[ym][row.auto])}` : '';
     // 分配行：显示所属分类
     let catInfo = '';
@@ -817,13 +830,13 @@
       <div class="sub">${ymLabel(ym)} · <span class="pill ${m.status === 'forecast' ? 'forecast' : 'actual'}">${m.status === 'forecast' ? '预测' : '实绩'}</span>
         ${m.plan && typeof m.plan[k] === 'number' ? ` · 计划 ${yen(m.plan[k])}` : ''}</div>
       ${catInfo}
-      <label>${isOv ? '实际余额' : '金额（円）'}${prevV !== null ? ` <button class="link" id="pPrev" title="使用上个月的数值">上月 ${plain(prevV)} ↵</button>` : ''}</label>
+      <label>${isBal ? '实际余额' : isOv ? '金额（覆盖计算值）' : '金额（円）'}${prevV !== null ? ` <button class="link" id="pPrev" title="使用上个月的数值">上月 ${plain(prevV)} ↵</button>` : ''}</label>
       <input type="text" inputmode="decimal" class="big" id="pVal" value="${cur === '' ? '' : cur}" placeholder="${row.auto || isOv ? '自动' : '0'}" autocomplete="off">
       <div class="hint">可输入算式，如 <code>12000+3480</code>。${autoInfo}</div>
       <label>备注</label>
       <input type="text" id="pNote" value="${esc(m.notes[k] || '')}" placeholder="例：仙台现地调查4万">
       <div class="row">
-        ${!isOv && later.length ? `<button class="btn small" id="pFill" title="把此数值写入之后所有预测月">向后填充到预测月（${later.length}）</button>` : ''}
+        ${!isBal && later.length ? `<button class="btn small" id="pFill" title="把此数值写入之后所有预测月">向后填充到预测月（${later.length}）</button>` : ''}
         <span style="flex:1"></span>
         <button class="btn small" id="pCancel">取消</button>
         <button class="btn small primary" id="pSave">保存</button>
@@ -831,6 +844,12 @@
       <div class="hint keys"><kbd>Enter</kbd> 保存↓ <kbd>Shift+Enter</kbd> ↑ <kbd>Tab</kbd> 下月 <kbd>Shift+Tab</kbd> 上月 <kbd>Esc</kbd> 关闭</div>`;
     p.hidden = false;
     editing = { ym, k };
+    if (!isNarrow() && td.isConnected) {   // 先把格子滚到画面内，框再贴着它出现
+      ensureVisible(td);
+      const r = td.getBoundingClientRect();
+      if (r.bottom > window.innerHeight - 8) window.scrollBy(0, r.bottom - window.innerHeight + 8);
+      else if (r.top < 8) window.scrollBy(0, r.top - 8);
+    }
     positionPop();
     const inp = $('#pVal'); inp.focus({ preventScroll: true }); inp.select();
 
@@ -952,7 +971,7 @@
     return n;
   }
   function startInline(td, initial) {
-    if (!editableKey(td)) { toast(td.dataset.calc === undefined ? '这是自动计算的格子' : ''); return; }
+    if (!editableKey(td)) { toast('「未分配」= 合计 − 各项目，请修改合计或项目'); return; }
     closePop();
     const ym = td.dataset.ym, k = td.dataset.k;
     const m = data.months[ym];
@@ -1009,7 +1028,7 @@
     if (fill) g.rows.forEach((rk) => g.cols.forEach((ym) => put(rk, ym, grid[0][0])));
     else grid.forEach((line, i) => line.forEach((raw, j) => { if (rows[r0 + i] && cols[c0 + j]) put(rows[r0 + i], cols[c0 + j], raw); }));
     const n = writeCells(list, '已粘贴 {n} 格');
-    if (!n) toast(bad ? '粘贴内容不是数字' : '没有可写入的格子（自动计算的格子不能粘贴）');
+    if (!n) toast(bad ? '粘贴内容不是数字' : '没有可写入的格子');
   }
   document.addEventListener('copy', (e) => { if (view.tab === 'table' && sel && !e.target.closest('input,textarea') && !isNarrow()) copySel(e); });
   document.addEventListener('paste', (e) => {
@@ -1083,7 +1102,8 @@
       else { val = r[row.c]; if (row.ov) k = row.ov; }
       if (ui.hideEmpty && !val && !isParent && !row.ov && !/bal|total/.test(row.cls || '')) return;
       const label = esc((row.l || '').replace(/^→ /, '→ '));
-      const cls = ['mrow', lv ? 'l' + Math.min(lv, 5) : '', k ? 'v' : '', !val ? 'zero' : '', /strong|total|sum/.test(row.cls || '') ? 'strong' : '', isParent ? 'tgr' : '', collapsed ? 'closed' : ''].join(' ');
+      const isCalc = !row.i, isOvd = isCalc && k && typeof m.v[k] === 'number';
+      const cls = ['mrow', lv ? 'l' + Math.min(lv, 5) : '', k ? 'v' : '', isCalc ? 'calc' : '', isOvd ? 'ov' : '', !val ? 'zero' : '', /strong|total|sum/.test(row.cls || '') ? 'strong' : '', isParent ? 'tgr' : '', collapsed ? 'closed' : ''].join(' ');
       html += `<div class="${cls}" ${k ? `data-mk="${esc(k)}"` : ''} ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''}><span class="ml">${label}</span><span class="mv ${val < 0 ? 'down' : ''}">${val ? plain(val) : '–'}</span></div>`;
     });
     if (open) html += '</div>';
@@ -1097,10 +1117,13 @@
       if (!ny) return; view.mym = ny; view.fy = E.fiscalYear(ny); render(); window.scrollTo(0, 0);
     }));
     const st = $('#mStatus'); if (st) st.addEventListener('click', () => toggleStatus(view.mym));
-    root.querySelectorAll('[data-tg]').forEach((el) => el.addEventListener('click', () => {
+    // 合计行既可折叠又可编辑：点名称 = 折叠/展开，点数字 = 编辑
+    root.querySelectorAll('[data-tg]').forEach((el) => el.addEventListener('click', (e) => {
+      if (el.dataset.mk && e.target.closest('.mv')) return;
       const k = el.dataset.tg; if (ui.collapsed[k]) delete ui.collapsed[k]; else ui.collapsed[k] = true; saveUi(); render();
     }));
     root.querySelectorAll('[data-mk]').forEach((el) => el.addEventListener('click', (e) => {
+      if (el.dataset.tg && !e.target.closest('.mv')) return;
       e.stopPropagation();
       const td = cellOf(view.mym, el.dataset.mk); if (td) openEditor(td);
     }));

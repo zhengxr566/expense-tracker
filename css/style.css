@@ -23,6 +23,7 @@
   --fc-head: #6a4ce2;
   --ac-head: #1b64be;
   --ov: #b26a00;
+  --calc-tint: rgba(60, 64, 80, .09);   /* 计算格底色（叠在预测月底色上） */
   --hatch: rgba(106, 76, 226, .08);
   --radius: 12px;
   --radius-sm: 8px;
@@ -55,6 +56,7 @@
     --fc-head: #9887ef;
     --ac-head: #6aabf1;
     --ov: #e0a040;
+    --calc-tint: rgba(255, 255, 255, .06);
     --hatch: rgba(152, 135, 239, .12);
     --shadow: none;
     --shadow-lg: 0 16px 48px rgba(0, 0, 0, .5);
@@ -218,7 +220,7 @@ table.sheet { border-collapse: separate; border-spacing: 0; width: max-content; 
 .drop-after > td, .drop-after { box-shadow: inset 0 -2px 0 var(--accent) !important; }
 .drop-inside > td, .drop-inside { background-color: var(--accent-soft) !important; }
 .drop-inside > td.lab, .drop-inside .catname { outline: 2px dashed var(--accent); outline-offset: -2px; }
-.sheet .neg-lab::before { content: "−"; color: var(--text-3); margin-right: 3px; }
+.sheet .neg-lab .lw::before { flex: none; content: "−"; color: var(--text-3); margin-right: 3px; }
 .sheet td.auto { color: var(--text-3); font-style: italic; }
 .sheet td.ov { color: var(--ov); font-weight: 650; }
 .sheet td.ov::after { content: "●"; font-size: 8px; position: absolute; left: 4px; top: 4px; color: var(--ov); }
@@ -414,3 +416,19 @@ input.in.strong { font-weight: 650; }
 .sheet td.lab .lw > .tri:empty { flex: 0 1 14px; min-width: 0; }
 .sheet td.lab .lw > .lt { min-width: 1em; }
 .sheet.narrowlab:not(.measuring) td.lab .catbadge { display: none; }
+.mrow.tgr.v .mv { padding: 6px 0 6px 24px; margin: -6px 0; }   /* 合计行：数字单独作为编辑的点击区 */
+
+/* 计算格 vs 输入格：输入格白底深色字；计算格（合计、余额等）浅灰底、灰色字；手动覆盖过的计算格 = 橙色字 + ● */
+.sheet td.v.calc, .sheet td.v.ovable { background-image: linear-gradient(var(--calc-tint), var(--calc-tint)); }
+.sheet td.v.calc { color: var(--text-2); }
+.sheet tbody tr:hover > td.v.calc, .sheet tbody tr:hover > td.v.ovable { background-image: linear-gradient(var(--accent-soft), var(--accent-soft)), linear-gradient(var(--calc-tint), var(--calc-tint)); }
+.sheet td.v.calc.neg { color: var(--neg); }
+.sheet td.v.calc.zero { color: var(--text-3); }
+.sheet td.v:not(.calc):not(.ovable):not(.auto):not(.zero):not(.neg) { color: var(--text); }
+.legend-swatch { display: inline-block; width: 18px; height: 12px; vertical-align: -1px; border: 1px solid var(--line); border-radius: 3px; margin-right: 3px; }
+.legend-swatch.in { background: var(--surface); }
+.legend-swatch.calc { background: var(--surface); background-image: linear-gradient(rgba(60,64,80,.14), rgba(60,64,80,.14)); }
+.mrow.calc { background: var(--calc-tint); }
+.mrow.calc .mv { color: var(--text-2); }
+.mrow.calc.ov .mv { color: var(--ov); }
+.mrow.calc.ov .mv::before { content: "● "; font-size: 9px; vertical-align: 2px; }

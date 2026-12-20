@@ -123,10 +123,12 @@
     const roots = catTree(cats);
     const fallback = roots[0] ? roots[0].id : null;
     const r = {};
-    r.prevRemain = prev.remain;
-    r.base = g('age') + g('edu') + g('duty') + g('skill') + g('base_other');
-    r.gross = r.base + g('overtime') + g('adjust_in') + g('bonus') + g('perf');
-    r.takehome = r.gross - g('tax') - g('social') - g('union') + g('commute');
+    // 计算格也可以手动填写：'ov:<计算键>' 有数值时覆盖公式（后面依赖它的合计也跟着用这个值）
+    const o = (key, calc) => (has(v, `ov:${key}`) ? v[`ov:${key}`] : calc);
+    r.prevRemain = o('prevRemain', prev.remain);
+    r.base = o('base', g('age') + g('edu') + g('duty') + g('skill') + g('base_other'));
+    r.gross = o('gross', r.base + g('overtime') + g('adjust_in') + g('bonus') + g('perf'));
+    r.takehome = o('takehome', r.gross - g('tax') - g('social') - g('union') + g('commute'));
 
     // 支付方式 → 项目 → 分类（金额只挂在项目上；分类合计 = 其下所有项目 + 卡的余额）
     const direct = {}; const byCat = {};
@@ -145,19 +147,19 @@
       for (const k in v) {
         if (k.startsWith(pre) && has(v, k)) { const x = k.slice(pre.length); alloc += v[k]; add(its[x] ? its[x].cat : x, m.id, v[k]); }
       }
-      const total = m.kind === 'total' && has(v, `t:${m.id}`) ? v[`t:${m.id}`] : alloc;
+      const total = m.kind === 'total' && has(v, `t:${m.id}`) ? v[`t:${m.id}`] : o(`m:${m.id}`, alloc);
       const rem = total - alloc;
       if (rem) add(m.def, m.id, rem);
-      r[`m:${m.id}`] = total; r[`rem:${m.id}`] = m.kind === 'total' ? rem : 0;
+      r[`m:${m.id}`] = total; r[`rem:${m.id}`] = m.kind === 'total' ? rem : 0;   // 手填合计与项目之差也计入「其余」分类
       spend += total;
     }
-    const tot = (nd) => (r[`c:${nd.id}`] = (direct[nd.id] || 0) + nd.children.reduce((a, c) => a + tot(c), 0));
+    const tot = (nd) => (r[`c:${nd.id}`] = o(`c:${nd.id}`, (direct[nd.id] || 0) + nd.children.reduce((a, c) => a + tot(c), 0)));
     roots.forEach(tot);
     r.byCat = byCat;
-    r.spend = spend;
+    r.spend = o('spend', spend);
     r.saving = g('mizuho') + g('nisa_t') + g('nisa_g');
 
-    r.remain = has(v, 'ov_remain') ? v.ov_remain : prev.remain + r.takehome - r.spend - r.saving;
+    r.remain = has(v, 'ov_remain') ? v.ov_remain : r.prevRemain + r.takehome - r.spend - r.saving;
     r.mizuhoBal = has(v, 'ov_mizuho') ? v.ov_mizuho : prev.mizuhoBal + g('mizuho') + g('mizuho_in');
 
     // JCB / 胡 的立替回收 → NISA（与 Excel 相同）
@@ -170,9 +172,9 @@
     r.profit = has(v, 'profit') ? v.profit : r.profitCalc;
 
     r.huBal = has(v, 'ov_hu') ? v.ov_hu : prev.huBal + n(r['m:hu']);
-    r.total = r.remain + r.mizuhoBal + r.nisaP;
+    r.total = o('total', r.remain + r.mizuhoBal + r.nisaP);
     r.totalValue = r.remain + r.mizuhoBal + r.nisaV;
-    r.delta = r.total - prev.total;
+    r.delta = o('delta', r.total - prev.total);
     return r;
   }
 
@@ -235,6 +237,8 @@
     L.push({ c: 'delta', l: '増減', cls: 'sum' });
     L.push({ c: 'huBal', l: '胡 (711) 残高', ov: 'ov_hu', cls: 'bal' });
     L.forEach((row) => { if (row.i && !row.l) row.l = INPUTS[row.i]; });
+    // 其余计算行也可手动覆盖（「未分配」由合计减项目得出，不单独覆盖）
+    L.forEach((row) => { if (row.c && !row.ov && !row.remOf) row.ov = `ov:${row.c}`; });
     // 自定义项目名（settings.labels）：区块标题 + 收入 / 储蓄 / 余额等固定行
     // （分类与支付方式的行名来自分类、支付方式本身的名称，不在这里改）
     const lab = s.labels || {};

@@ -241,7 +241,7 @@
     const fy = view.fy;
     const cols = E.ymRange(`${fy}-04`, `${fy + 1}-03`);
     const res = calc.res;
-    const layout = E.buildLayout(data.settings);
+    const layout = E.buildLayout(data.settings).filter((r) => !r.mir || ui.showItems !== false);
 
     const head = cols.map((ym) => {
       const m = data.months[ym];
@@ -261,7 +261,7 @@
       ids.forEach((cid) => Object.entries(r.byCat[cid] || {}).forEach(([mid, v]) => { agg[mid] = (agg[mid] || 0) + v; }));
       return Object.entries(agg).map(([mid, v]) => `${methodName(mid)} ${plain(v)}`).join(' / ');
     };
-    const rowKey = (row) => 'r:' + (row.i || row.c || row.addRow || '');
+    const rowKey = rowKeyOf;
     const nowCls = (ym) => (ym === thisYm ? ' now' : '');
     let secCollapsed = false, hideBelow = null;
     const body = layout.map((row, idx) => {
@@ -293,7 +293,11 @@
         if (!m || !r) return '<td></td>';
         const fc = (m.status === 'forecast' ? 'fc' : '') + nowCls(ym);
         let val, kls = 'v num ' + fc, attrs = '', note = '';
-        if (row.i) {
+        if (row.mir) {   // 分类下的项目（只读，金额来自支付方式下的那一行）
+          val = row.mir.startsWith('rem:') ? (r[row.mir] || 0) : (typeof m.v[row.mir] === 'number' ? m.v[row.mir] : 0);
+          kls += ' calc mirror'; attrs = `data-ym="${ym}" data-raw="${Math.round(val * 100) / 100}" data-src="${esc(row.mir)}"`;
+          note = row.mir.startsWith('a:') ? m.notes[row.mir] : '';
+        } else if (row.i) {
           const has = typeof m.v[row.i] === 'number';
           val = has ? m.v[row.i] : row.auto ? r[row.auto] : 0;
           if (!has && row.auto) kls += ' auto';
@@ -329,7 +333,8 @@
       const tri = isParent ? `<span class="tri">${collapsed ? '▸' : '▾'}</span>` : '<span class="tri"></span>';
       // 支付方式下的行：标出所属大分類
       let badge = '';
-      if (row.method && row.cat && (row.i || row.remOf)) {
+      if (row.mir) badge = `<span class="via" title="金额在「${esc(row.via)}」下输入">${esc(row.via)}</span>${row.lost ? '<span class="lostmark" title="原来的分类已被删除，按规则计入这里；点 ✎ 重新选择分类">分类已删除</span>' : ''}`;
+      else if (row.method && row.cat && (row.i || row.remOf)) {
         const anc = E.catPath(S.cats, row.cat);
         if (anc.length) badge = `<span class="catbadge" title="${esc(anc.map((x) => x.name).join(' › '))}">${esc(anc.map((x) => x.name).join(' › '))}</span>`;
       }
@@ -353,6 +358,7 @@
         <button class="btn icon" id="fyNext" ${fys.indexOf(fy) >= fys.length - 1 ? 'disabled' : ''}>›</button>
         <span class="seg" style="margin-left:8px"><button id="expAll">全部展开</button><button id="colAll">全部折叠</button></span>
         <label class="chk"><input type="checkbox" id="hideEmpty" ${ui.hideEmpty ? 'checked' : ''}> 隐藏空行</label>
+        <label class="chk" title="在每个分类下列出计入它的项目（只读，金额在支付方式下输入）"><input type="checkbox" id="showItems" ${ui.showItems !== false ? 'checked' : ''}> 分类下显示项目</label>
         <span id="selInfo" class="muted small" style="margin-left:auto"></span>
         <button class="btn small ${ui.props === false ? '' : 'on'}" id="propsBtn" title="显示 / 隐藏右侧属性栏">▤ 属性栏</button>
         <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span class="legend-swatch in"></span>输入 · <span class="legend-swatch calc"></span>自动计算（也可填写覆盖） · <span style="color:var(--ov)">●</span> 已手动覆盖（<kbd>Del</kbd> 恢复自动） · <i>斜体</i> 自动计算</div>
@@ -384,6 +390,7 @@
       saveUi(); render();
     };
     $('#hideEmpty').onchange = (e) => { ui.hideEmpty = e.target.checked; saveUi(); render(); };
+    $('#showItems').onchange = (e) => { ui.showItems = e.target.checked; saveUi(); render(); };
     // 保持表格滚动位置（编辑、折叠后不跳回顶部）
     const wrap = $('.tbl-wrap');
     if (view.scroll && view.scroll.fy === fy) { wrap.scrollTop = view.scroll.top; wrap.scrollLeft = view.scroll.left; }
@@ -397,7 +404,7 @@
     // Excel 式：单击选中，双击打开详情编辑
     app.querySelectorAll('.sheet td.v').forEach((td) => {
       td.addEventListener('mousedown', (e) => { if (e.target.closest('input')) return; e.preventDefault(); selectCell(td, e.shiftKey); });
-      td.addEventListener('dblclick', () => { if (td.dataset.k) openEditor(td); });
+      td.addEventListener('dblclick', () => { if (td.dataset.k) openEditor(td); else if (td.dataset.src) jumpToSource(td); });
     });
     $('#propsBtn').onclick = () => { ui.props = ui.props === false; saveUi(); render(); };
     if (!window.__propsRz) { window.__propsRz = true; window.addEventListener('resize', () => { const b = $('#props'); if (b && !isNarrow()) propsFrame(b); }); }
@@ -469,6 +476,7 @@
   // 分类只是汇总用的分组：任意多级、任何一级都可以被项目归入；上级合计 = 自己 + 所有下级。
   // 所以改分类（改名、移动、合并、删除）永远不会移动或丢失金额。
   function dragSpecOf(row) {
+    if (row.mir) return '';
     if (row.c && row.c.startsWith('c:')) return 'cat:' + row.cat;
     if (row.method && ((row.i || '').startsWith('t:') || (row.c || '').startsWith('m:'))) return 'method:' + row.method;
     if (row.item) return 'item:' + row.method + ':' + row.item;
@@ -483,6 +491,8 @@
     return '';
   }
   const S_ = () => data.settings;
+  // 表格行的键（选区、折叠用）；分类下的项目镜像行用 x: 前缀，和支付方式下的原行区分
+  function rowKeyOf(row) { return row.mir ? 'x:' + row.mir : 'r:' + (row.i || row.c || row.addRow || ''); }
   const catName = (id) => (S_().cats.find((c) => c.id === id) || {}).name || '（已删除的分类）';
   const catPathName = (id) => E.catPath(S_().cats, id).map((x) => x.name).join(' › ') || '（已删除的分类）';
   const methOf = (mid) => S_().methods.find((x) => x.id === mid);
@@ -757,6 +767,16 @@
 
   // ================================================================ 右侧属性栏（类似 PPT「设置格式」窗格）
   ui.propSec = ui.propSec || {};
+  // 分类下的镜像格 → 跳到支付方式下的原始格并打开编辑
+  function jumpToSource(td) {
+    const src = td.dataset.src, ym = td.dataset.ym;
+    const key = src.startsWith('rem:') ? 't:' + src.slice(4) : src;
+    const t = cellOf(ym, key);
+    if (!t) { toast('原始的行被折叠或隐藏了，请先展开「支払方法別」'); return; }
+    ensureVisible(t);
+    const p0 = posOf(t); sel = { a: p0, f: p0 }; paintSel();
+    openEditor(t);
+  }
   function openPropsSection(sec) {
     closePop();
     ui.props = true; ui.propSec[sec] = true; saveUi();
@@ -845,7 +865,7 @@
       return;
     }
     const ym = f.dataset.ym, k = f.dataset.k || '', m = data.months[ym], r = calc.res[ym];
-    const row = E.buildLayout(S_()).find((x) => 'r:' + (x.i || x.c || x.addRow || '') === sel.f.rk) || {};
+    const row = E.buildLayout(S_()).find((x) => rowKeyOf(x) === sel.f.rk) || {};
     const calcKey = f.dataset.calc || row.c || '';
     const isCalc = !row.i;
     const isSet = k && typeof m.v[k] === 'number';
@@ -854,7 +874,7 @@
     const nm = names[row.i || row.c] || row.l || '';
     const cells = selCells();
     let html = head + `<div class="ptitle">${esc(nm)}</div>
-      <div class="psub">${ymLabel(ym)} · <span class="pill ${m.status === 'forecast' ? 'forecast' : 'actual'}">${m.status === 'forecast' ? '预测' : '实绩'}</span> · ${isCalc ? '<span class="tag calc">计算</span>' : '<span class="tag in">输入</span>'}${isSet && isCalc ? ' <span class="tag ov">已手动覆盖</span>' : ''}</div>`;
+      <div class="psub">${ymLabel(ym)} · <span class="pill ${m.status === 'forecast' ? 'forecast' : 'actual'}">${m.status === 'forecast' ? '预测' : '实绩'}</span> · ${isCalc ? '<span class="tag calc">计算</span>' : '<span class="tag tin">输入</span>'}${isSet && isCalc ? ' <span class="tag ov">已手动覆盖</span>' : ''}</div>`;
     if (cells.length > 1) {
       const nums = cells.map((td) => parseFloat(td.dataset.raw)).filter((x) => isFinite(x));
       const sum = nums.reduce((a, b) => a + b, 0);
@@ -869,7 +889,8 @@
         <div class="hint">${isCalc || row.auto ? `${isSet ? '当前为手动填写的值。' : `当前计算值 ${yen(isFinite(shown) ? shown : 0)}。`}留空 = 自动计算。` : '可输入算式，如 12000+3480。'}按 Enter 保存。</div>
         ${isSet && (isCalc || row.auto) ? '<button class="btn small" id="prAuto">恢复自动计算</button>' : ''}`;
     } else {
-      val = `<div class="pval">${yen(isFinite(shown) ? shown : 0)}</div><div class="hint">由合计减去各项目自动得出，请修改合计或项目。</div>`;
+      val = row.mir ? `<div class="pval">${yen(isFinite(shown) ? shown : 0)}</div><div class="hint">这是「${esc(row.via)}」下的项目，金额在那里输入。</div><button class="btn small" id="prJump">跳到来源格并编辑</button>`
+        : `<div class="pval">${yen(isFinite(shown) ? shown : 0)}</div><div class="hint">由合计减去各项目自动得出，请修改合计或项目。</div>`;
     }
     html += sec('val', '数值', val);
     // 计算公式 / 来源
@@ -885,6 +906,10 @@
       fx = `<div class="fxline">= 这个支付方式下各项目之和</div><button class="btn small" data-prm="method:${esc(row.method)}">管理支付方式…</button>`;
     } else if (calcKey.startsWith('rem:')) {
       fx = `<div class="fxline">= 账单合计 − 各项目，计入「${esc(catName(row.cat))}」</div><button class="btn small" data-prm="method:${esc(row.remOf)}">修改其余归入的分类…</button>`;
+    } else if (row.mir) {
+      fx = `<div class="fxline">${esc(row.via)} → ${esc(row.l)}，计入「${esc(E.catPath(S_().cats, row.cat).map((x) => x.name).join(' › '))}」</div>
+        ${row.lost ? '<div class="hint err">原来的分类已被删除，所以按规则计入这里。请重新选择分类。</div>' : ''}
+        <button class="btn small" data-prm="${esc(row.item ? `item:${row.method}:${row.item}` : `method:${row.remOf}`)}">${row.item ? '修改项目 / 归类…' : '修改其余归入的分类…'}</button>`;
     } else {
       const ub = usedBy(row.i);
       fx = `<div class="fxline">输入值${row.auto ? `（留空时自动：${esc(row.hint || '')}）` : ''}</div>`;
@@ -917,6 +942,7 @@
       vi.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { vi.value = isSet ? m.v[k] : ''; vi.blur(); } });
       vi.addEventListener('change', commit);
     }
+    if ($('#prJump')) $('#prJump').onclick = () => jumpToSource(f);
     if ($('#prAuto')) $('#prAuto').onclick = () => writeCells([{ ym, k, v: null }], '已恢复自动');
     const ni = $('#prNote');
     if (ni) ni.addEventListener('change', () => {
@@ -1251,7 +1277,10 @@
     return n;
   }
   function startInline(td, initial) {
-    if (!editableKey(td)) { toast('「未分配」= 合计 − 各项目，请修改合计或项目'); return; }
+    if (!editableKey(td)) {
+      if (td.dataset.src && td.dataset.src.startsWith('a:')) { jumpToSource(td); return; }
+      toast('「未分配」= 合计 − 各项目，请修改合计或项目'); return;
+    }
     closePop();
     const ym = td.dataset.ym, k = td.dataset.k;
     const m = data.months[ym];
@@ -1354,7 +1383,7 @@
     if (!m || !r) return '<div class="mmonth"></div>';
     const fc = m.status === 'forecast';
     const i = months.indexOf(ym);
-    const rowKey = (row) => 'r:' + (row.i || row.c || row.addRow || '');
+    const rowKey = rowKeyOf;
     let html = `<div class="mmonth">
       <div class="mhead">
         <button class="btn icon" data-mm="-1" ${i <= 0 ? 'disabled' : ''}>‹</button>
@@ -1378,11 +1407,12 @@
       const collapsed = isParent && !!ui.collapsed[rowKey(row)];
       if (collapsed) hideBelow = lv;
       let val, k = null;
-      if (row.i) { k = row.i; val = typeof m.v[k] === 'number' ? m.v[k] : row.auto ? r[row.auto] : 0; }
+      if (row.mir) { val = row.mir.startsWith('rem:') ? (r[row.mir] || 0) : (typeof m.v[row.mir] === 'number' ? m.v[row.mir] : 0); if (row.mir.startsWith('a:')) k = row.mir; }
+      else if (row.i) { k = row.i; val = typeof m.v[k] === 'number' ? m.v[k] : row.auto ? r[row.auto] : 0; }
       else { val = r[row.c]; if (row.ov) k = row.ov; }
       if (ui.hideEmpty && !val && !isParent && !row.ov && !/bal|total/.test(row.cls || '')) return;
-      const label = esc((row.l || '').replace(/^→ /, '→ '));
-      const isCalc = !row.i, isOvd = isCalc && k && typeof m.v[k] === 'number';
+      const label = esc((row.l || '').replace(/^→ /, '→ ')) + (row.mir ? ` <small class="via">${esc(row.via)}</small>` : '');
+      const isCalc = !row.i, isOvd = isCalc && !row.mir && k && typeof m.v[k] === 'number';
       const cls = ['mrow', lv ? 'l' + Math.min(lv, 5) : '', k ? 'v' : '', isCalc ? 'calc' : '', isOvd ? 'ov' : '', !val ? 'zero' : '', /strong|total|sum/.test(row.cls || '') ? 'strong' : '', isParent ? 'tgr' : '', collapsed ? 'closed' : ''].join(' ');
       html += `<div class="${cls}" ${k ? `data-mk="${esc(k)}"` : ''} ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''}><span class="ml">${label}</span><span class="mv ${val < 0 ? 'down' : ''}">${val ? plain(val) : '–'}</span></div>`;
     });

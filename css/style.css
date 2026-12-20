@@ -511,3 +511,11 @@ body.sidemini .qa-btn { padding: 10px; }
 body.sidemini .side-foot { padding: 8px 0 0; }
 body.sidemini .side-foot .sync-state { font-size: 0; } body.sidemini .side-foot .sync-state::first-letter { font-size: 14px; }
 @media (max-width: 900px) { .side-tg, .side-rz { display: none; } }
+
+/* 分类下的项目（只读镜像） */
+.sheet tr.mirror td.lab { color: var(--text-2); }
+.sheet tr.mirror td.v { font-style: normal; }
+.via { margin-left: 6px; font-size: 11px; color: var(--text-3); white-space: nowrap; flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.via::before { content: "· "; }
+.lostmark { margin-left: 6px; font-size: 10.5px; color: var(--neg); border: 1px solid var(--neg); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+.mrow small.via { font-weight: 400; }

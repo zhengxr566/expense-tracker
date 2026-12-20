@@ -256,7 +256,19 @@
 
     L.push({ h: '支出（分類別・自動集計）' });
     L.push({ c: 'spend', l: '支出合計', cls: 'sum strong total' });
-    catFlat(s.cats).forEach((nd) => L.push({ c: `c:${nd.id}`, l: nd.name, cls: nd.depth ? 'sum' : 'sum strong', lvl: nd.depth, cat: nd.id }));
+    // 每个分类下列出计入它的项目（只读镜像，金额在支付方式下输入）；分类已不存在的项目按计算规则归入第一个顶级分类
+    const catIdSet = new Set(s.cats.map((c) => c.id));
+    const rootId = (catTree(s.cats)[0] || {}).id;
+    const eff = (cid) => (catIdSet.has(cid) ? cid : rootId);
+    catFlat(s.cats).forEach((nd) => {
+      L.push({ c: `c:${nd.id}`, l: nd.name, cls: nd.depth ? 'sum' : 'sum strong', lvl: nd.depth, cat: nd.id });
+      s.methods.forEach((m) => {
+        (m.items || []).forEach((it) => {
+          if (eff(it.cat) === nd.id) L.push({ mir: `a:${m.id}:${it.id}`, l: it.name, via: m.name, lvl: nd.depth + 1, cat: nd.id, method: m.id, item: it.id, cls: 'mirror', lost: !catIdSet.has(it.cat) });
+        });
+        if (m.kind === 'total' && eff(m.def) === nd.id) L.push({ mir: `rem:${m.id}`, l: '其余（未分配）', via: m.name, lvl: nd.depth + 1, cat: nd.id, remOf: m.id, cls: 'mirror' });
+      });
+    });
     L.push({ addCat: true });
 
     L.push({ h: '支払方法別（入力）' });

@@ -232,8 +232,7 @@ table.sheet { border-collapse: separate; border-spacing: 0; width: max-content; 
 .sheet tbody tr:hover > td { background-image: linear-gradient(var(--accent-soft), var(--accent-soft)); }
 .sheet tbody tr:hover > td.lab { background-image: linear-gradient(var(--accent-soft), var(--accent-soft)); }
 .sheet td.lab.tg { cursor: pointer; user-select: none; }
-.sheet .tri { display: inline-block; width: 14px; color: var(--text-3); font-size: 10px; }
-.sheet td.tg:hover .tri { color: var(--accent); }
+.sheet .tri { display: inline-block; width: 14px; }
 .sheet .now { box-shadow: inset 1px 0 0 var(--accent), inset -1px 0 0 var(--accent); }
 .sheet thead th.now { box-shadow: inset 0 -3px 0 var(--accent); }
 .sheet .arrow { color: var(--text-3); margin-right: 4px; }
@@ -336,7 +335,7 @@ input.in.strong { font-weight: 650; }
 .mrow.v:active { background: var(--surface-2); }
 .mrow.v .mv { color: var(--accent); }
 .mrow.v.zero .mv { color: var(--text-3); }
-.mrow.tgr .ml::before { content: "▾ "; color: var(--text-3); font-size: 10px; }
+.mrow.tgr .ml::before { content: "−"; }
 .mrow.tgr.closed .ml::before { content: "▸ "; }
 
 /* ---------------- responsive ---------------- */
@@ -465,8 +464,8 @@ body.wide main { padding-bottom: 16px; }
 .props details { border-top: 1px solid var(--line-soft); }
 .props summary { cursor: pointer; padding: 9px 14px; font-weight: 600; font-size: 12.5px; list-style: none; user-select: none; }
 .props summary::-webkit-details-marker { display: none; }
-.props summary::before { content: "▸"; display: inline-block; width: 14px; color: var(--text-3); font-size: 10px; transition: transform .15s; }
-.props details[open] > summary::before { transform: rotate(90deg); }
+.props summary::before { content: "+"; }
+.props details[open] > summary::before { content: "−"; }
 .props summary:hover { background: var(--surface-2); }
 .props .pbody { padding: 0 14px 12px; }
 .props .pbody > .btn { margin-top: 8px; }
@@ -560,3 +559,21 @@ body.sidemini .side-foot .sync-state { font-size: 0; } body.sidemini .side-foot 
 .cardhead h3 { margin: 0; }
 .fysw { display: inline-flex; align-items: center; gap: 4px; }
 .fysw select { padding: 3px 8px; }
+
+/* 折叠 / 展开按钮：Excel 分组式的 −（展开中）/ +（已折叠）小方框 */
+.tri:not(:empty), .mrow.tgr .ml::before, .props summary::before {
+  display: inline-grid; place-items: center; flex: none; box-sizing: border-box;
+  width: 17px; height: 17px; margin-right: 7px; vertical-align: -3px;
+  border: 1.5px solid var(--text-3); border-radius: 4px; background: var(--surface);
+  color: var(--text-2); font-size: 13px; font-weight: 700; line-height: 1; font-style: normal;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.tri.shut, .mrow.tgr.closed .ml::before, .props details:not([open]) > summary::before {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+.mrow.tgr.closed .ml::before { content: "+"; }
+.sheet td.tg:hover .tri, .msec > .mh:hover .tri, .props summary:hover::before { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.sheet td.tg:hover .tri.shut, .msec > .mh:hover .tri.shut, .props details:not([open]) > summary:hover::before { background: var(--accent); color: #fff; filter: brightness(1.1); }
+.sheet td.lab .lw > .tri:not(:empty) { flex: none; width: 17px; }
+.hidn { margin-left: 6px; font-size: 10.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 99px; padding: 0 6px; white-space: nowrap; flex: none; }
+.sheet tr.h .tri:not(:empty) { width: 16px; height: 16px; font-size: 12px; }

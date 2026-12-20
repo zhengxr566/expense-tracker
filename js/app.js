@@ -318,7 +318,7 @@
       if (row.h) {
         const key = 's:' + row.h;
         secCollapsed = !!ui.collapsed[key]; hideBelow = null;
-        return `<tr class="h"><td class="lab tg" data-tg="${esc(key)}"><div class="lw"><span class="tri">${secCollapsed ? '▸' : '▾'}</span><span class="lt">${esc(row.hl)}</span><button class="mng" data-mng="${esc('label:' + row.lk)}" title="改名">✎</button></div></td>${cols.map((ym) => `<td class="${nowCls(ym)}"></td>`).join('')}<td class="yr"></td></tr>`;
+        return `<tr class="h"><td class="lab tg" data-tg="${esc(key)}"><div class="lw">${triHtml(secCollapsed)}<span class="lt">${esc(row.hl)}</span>${hidHtml(secCollapsed, hiddenCount(layout, idx))}<button class="mng" data-mng="${esc('label:' + row.lk)}" title="改名">✎</button></div></td>${cols.map((ym) => `<td class="${nowCls(ym)}"></td>`).join('')}<td class="yr"></td></tr>`;
       }
       if (secCollapsed) return '';
       const lv = row.lvl || 0;
@@ -381,7 +381,8 @@
       })) return '';
       const yrCell = sumable(row) ? `<td class="num yr" data-raw="${ui.yrAvg ? Math.round(yr / (yn || 1)) : yr}">${plain(ui.yrAvg ? Math.round(yr / (yn || 1)) : yr)}</td>` : '<td class="yr"></td>';
       const lvl = row.lvl ? `lvl${Math.min(row.lvl, 5)}` : '';
-      const tri = isParent ? `<span class="tri">${collapsed ? '▸' : '▾'}</span>` : '<span class="tri"></span>';
+      const tri = isParent ? triHtml(collapsed) : '<span class="tri"></span>';
+      const hid = isParent ? hidHtml(collapsed, hiddenCount(layout, idx)) : '';
       // 支付方式下的行：标出所属大分類
       let badge = '';
       if (row.mir) badge = `<span class="via" title="金额在「${esc(row.via)}」下输入">${esc(row.via)}</span>${row.lost ? '<span class="lostmark" title="原来的分类已被删除，按规则计入这里；点 ✎ 重新选择分类">分类已删除</span>' : ''}`;
@@ -394,7 +395,7 @@
       const shown = row.method && row.i && row.i.startsWith('a:') ? esc(label.replace(/^→ /, '')) : esc(label);
       const dnd = dragSpecOf(row);
       const grip = dnd ? `<span class="grip" data-drag="${esc(dnd)}" title="拖动调整顺序${dnd.startsWith('cat:') ? '（拖到另一分类的中间 = 放到它下面）' : ''}">⠿</span>` : '';
-      return `<tr class="${cls}" data-rk="${esc(rowKey(row))}" ${dnd ? `data-drop="${esc(dnd)}"` : ''}><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''} ${isParent ? 'tg' : ''}" ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''} title="${esc(label)}${isParent ? '（点击折叠/展开）' : ''}"><div class="lw">${grip}${tri}${row.method && row.i && row.i.startsWith('a:') ? '<span class="arrow">→</span>' : ''}<span class="lt">${shown}</span>${badge}${mbtn}</div></td>${cells}${yrCell}</tr>`;
+      return `<tr class="${cls}" data-rk="${esc(rowKey(row))}" ${dnd ? `data-drop="${esc(dnd)}"` : ''}><td class="lab ${lvl} ${row.neg ? 'neg-lab' : ''} ${isParent ? 'tg' : ''}" ${isParent ? `data-tg="${esc(rowKey(row))}"` : ''} title="${esc(label)}${isParent ? '（点击折叠/展开）' : ''}"><div class="lw">${grip}${tri}${row.method && row.i && row.i.startsWith('a:') ? '<span class="arrow">→</span>' : ''}<span class="lt">${shown}</span>${hid}${badge}${mbtn}</div></td>${cells}${yrCell}</tr>`;
     }).join('');
 
     app.innerHTML = `
@@ -544,6 +545,19 @@
   }
   const S_ = () => data.settings;
   // 表格行的键（选区、折叠用）；分类下的项目镜像行用 x: 前缀，和支付方式下的原行区分
+  // 折叠后被隐藏的行数：区块 = 到下一个区块标题为止；行 = 之后层级更深的连续行
+  function hiddenCount(layout, idx) {
+    const row = layout[idx]; let n = 0;
+    for (let j = idx + 1; j < layout.length; j++) {
+      const x = layout[j]; if (x.h) break;
+      if (x.addRow || x.addCat || x.addMethod) continue;
+      if (!row.h && (x.lvl || 0) <= (row.lvl || 0)) break;
+      n++;
+    }
+    return n;
+  }
+  const triHtml = (shut, n) => `<span class="tri ${shut ? 'shut' : ''}" aria-label="${shut ? '展开' : '折叠'}">${shut ? '+' : '−'}</span>`;
+  const hidHtml = (shut, n) => (shut && n ? `<span class="hidn" title="已折叠 ${n} 行">+${n}</span>` : '');
   function rowKeyOf(row) { return row.mir ? 'x:' + row.mir : 'r:' + (row.i || row.c || row.addRow || ''); }
   const catName = (id) => (S_().cats.find((c) => c.id === id) || {}).name || '（已删除的分类）';
   const catPathName = (id) => E.catPath(S_().cats, id).map((x) => x.name).join(' › ') || '（已删除的分类）';
@@ -1470,7 +1484,7 @@
       if (row.h) {
         if (open) html += '</div>';
         const key = 's:' + row.h; secCollapsed = !!ui.collapsed[key]; hideBelow = null; open = true;
-        html += `<div class="msec"><div class="mh" data-tg="${esc(key)}"><span class="tri">${secCollapsed ? '▸' : '▾'}</span>${esc(row.hl)}</div>`;
+        html += `<div class="msec"><div class="mh" data-tg="${esc(key)}">${triHtml(secCollapsed)}${esc(row.hl)}</div>`;
         return;
       }
       if (secCollapsed || row.addRow || row.addCat || row.addMethod) return;

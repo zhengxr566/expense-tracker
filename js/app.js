@@ -184,11 +184,14 @@
     const prevYm = E.ymAdd(cur, -1);
     const pr = calc.res[prevYm];
     const t = data.settings.targets;
-    const kpi = (label, val, target, d) => {
+    const kpi = (label, val, target, d, key) => {
+      const gt = key ? goalTarget(key, cur) : null;
+      const gy = gt !== null ? goalYearOf(data.settings.goals, cur) : null;
+      if (gt !== null) target = gt;
       const pct = target ? Math.max(0, Math.min(100, (val / target) * 100)) : null;
       return `<div class="card kpi"><div class="label">${label}</div><div class="value">${yen(val)}</div>
         <div class="meta">${d != null ? `<span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${yen(Math.abs(d))}</span> 较上月` : '&nbsp;'}
-        ${target ? ` · 目标 ${yen(target)}（${pct.toFixed(0)}%）` : ''}</div>
+        ${target ? ` · ${gy !== null ? `${gy}${data.settings.goals.at === 'cy' ? '年' : '年度'}目标` : '目标'} ${yen(target)}（${pct.toFixed(0)}%）` : ''}</div>
         ${target ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>`;
     };
     // 年度汇总
@@ -211,10 +214,10 @@
     app.innerHTML = `
       ${pageHead('概览', `最新实绩月：${ymLabel(cur)}`, `<span class="seg" title="支出分类、年度汇总按合计或月平均显示"><button data-avg="0" class="${ui.dashAvg ? '' : 'on'}">合计</button><button data-avg="1" class="${ui.dashAvg ? 'on' : ''}">月平均</button></span><button class="btn" data-go="table">打开月度表 →</button>`)}
       <div class="grid kpis">
-        ${kpi(esc(lbl('total', 'SUM（残り＋貯金＋NISA元金）')), r.total, null, pr ? r.total - pr.total : null)}
-        ${kpi(esc(lbl('remain', '今月残り（ゆうちょ）')), r.remain, t.remain, pr ? r.remain - pr.remain : null)}
-        ${kpi(esc(lbl('mizuhoBal', 'Mizuho貯金')), r.mizuhoBal, t.mizuho, pr ? r.mizuhoBal - pr.mizuhoBal : null)}
-        ${kpi(esc(lbl('nisaV', 'NISA運用資産')), r.nisaV, t.nisaV, pr ? r.nisaV - pr.nisaV : null)}
+        ${kpi(esc(lbl('total', 'SUM（残り＋貯金＋NISA元金）')), r.total, null, pr ? r.total - pr.total : null, 'total')}
+        ${kpi(esc(lbl('remain', '今月残り（ゆうちょ）')), r.remain, t.remain, pr ? r.remain - pr.remain : null, 'remain')}
+        ${kpi(esc(lbl('mizuhoBal', 'Mizuho貯金')), r.mizuhoBal, t.mizuho, pr ? r.mizuhoBal - pr.mizuhoBal : null, 'mizuhoBal')}
+        ${kpi(esc(lbl('nisaV', 'NISA運用資産')), r.nisaV, t.nisaV, pr ? r.nisaV - pr.nisaV : null, 'nisaV')}
       </div>
       <div class="grid two">
         <div class="card"><h3>资产推移 — 实线=实绩，虚线=预测</h3>
@@ -224,10 +227,11 @@
           <div class="chart-legend"><span><i class="sw box" style="background:var(--series-1)"></i>${esc(lbl('takehome', 'IBS 手取り'))}</span><span><i class="sw box" style="background:var(--series-2)"></i>${esc(lbl('spend', '支出合計'))}</span><span><i class="sw box" style="background:repeating-linear-gradient(45deg,var(--text-3) 0 2px,transparent 2px 5px)"></i>预测</span></div>
           <div id="chFlow"></div></div>
       </div>
+      ${goalCardHtml(cur)}
       <div class="card" style="margin-top:16px" id="catCard"></div>
       <div class="card" style="margin-top:16px"><h3>年度汇总（4月〜3月）</h3>
-        <table class="list"><thead><tr><th>年度</th><th>区分</th><th class="num">手取り${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">支出${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">貯蓄・投資${ui.dashAvg ? '（月平均）' : ''}</th><th class="num">年度末 SUM</th><th class="num">年度末 NISA運用資産</th></tr></thead>
-        <tbody>${fyRows}</tbody></table>
+        <div style="overflow-x:auto"><table class="list"><thead><tr><th>年度</th><th>区分</th><th class="num">手取り${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">支出${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">貯蓄・投資${ui.dashAvg ? '（月平均）' : ''}</th><th class="num">年度末 SUM</th><th class="num">年度末 NISA運用資産</th></tr></thead>
+        <tbody>${fyRows}</tbody></table></div>
         <p class="small muted">紫色底 = 全部为预测的年度；左侧紫条 = 实绩与预测混合的年度。</p></div>`;
 
     // 支出分类卡：可切换年度（‹ 年度 ›）
@@ -245,6 +249,8 @@
       $('#cfSel').onchange = (e) => { view.dashFy = +e.target.value; drawCat(); };
     };
     drawCat();
+    const gn = app.querySelector('.goaltbl tr.gnow'), gw = app.querySelector('.goalwrap');
+    if (gn && gw) gw.scrollTop = Math.max(0, gn.offsetTop - 60);
     app.querySelectorAll('[data-avg]').forEach((b) => b.onclick = () => { ui.dashAvg = b.dataset.avg === '1'; saveUi(); render(); });
 
     const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -265,6 +271,30 @@
     });
   }
 
+  function goalCardHtml(cur) {
+    const g = data.settings.goals;
+    if (!g || !g.rows || !g.rows.length) return `<div class="card goalcard" style="margin-top:16px"><div class="cardhead"><h3>长期目标</h3><button class="btn small" data-go="data">添加年度目标 →</button></div>
+      <p class="small muted">在「数据与设置 → 长期目标」粘贴 Excel 里的年度目标表，这里会逐年对比实绩和预测。</p></div>`;
+    const u = g.unit, uName = (GOAL_UNITS.find((x) => x[0] === u) || [0, ''])[1];
+    const f = (v) => (v === null || v === undefined ? '' : plain(Math.round(v * 10) / 10));
+    const curY = goalYearOf(g, cur);
+    const body = g.rows.map((row) => {
+      const ym = goalYm(g, row.y), res = calc.res[ym];
+      const tds = g.cols.map((c, i) => {
+        const t = row.v[i];
+        if (!c.link) return `<td class="num muted">${f(t)}</td>`;
+        if (t === null) return '<td></td>';
+        if (!res) return `<td class="num gl"><b>${f(t)}</b><span class="gsub muted">无数据</span></td>`;
+        const a = res[c.link] / u, pct = t ? (a / t) * 100 : null, ok = a >= t;
+        return `<td class="num gl ${isFc(ym) ? 'gfc' : ''}" title="${ymLabel(ym)} ${isFc(ym) ? '预测' : '实绩'}：${yen(res[c.link])}"><b>${f(t)}</b>
+          <span class="gsub ${ok ? 'up' : 'down'}">${isFc(ym) ? '预' : '实'} ${f(Math.round(a))}${pct !== null ? ` · ${pct.toFixed(0)}%` : ''}</span></td>`;
+      }).join('');
+      return `<tr class="${row.y === curY ? 'gnow' : ''}"><td>${row.y}</td>${tds}</tr>`;
+    }).join('');
+    return `<div class="card goalcard" style="margin-top:16px"><div class="cardhead"><h3>长期目标 <span class="muted small">（单位：${uName} · 对比${g.at === 'cy' ? '每年 12 月' : '年度末 3 月'}的余额；绿色 = 达到目标，红色 = 未达到）</span></h3><button class="btn small" data-go="data">编辑</button></div>
+      <div class="goalwrap"><table class="list goaltbl"><thead><tr><th>${esc(g.yearName || '年度')}</th>${g.cols.map((c) => `<th class="num">${esc(c.name)}${c.link ? `<small>↔ ${esc((GOAL_LINKS().find((x) => x[0] === c.link) || ['', ''])[1])}</small>` : ''}</th>`).join('')}</tr></thead>
+      <tbody>${body}</tbody></table></div></div>`;
+  }
   function catBars(fy, avg) {
     const ms = E.ymRange(`${fy}-04`, `${fy + 1}-03`).filter((ym) => calc.res[ym]);
     const dv = avg ? Math.max(1, ms.length) : 1;   // 月平均 = 年度内有数据的月份平均
@@ -742,6 +772,47 @@
 
   // 自定义名称：优先 settings.labels，否则默认名
   const lbl = (key, def) => ((data.settings.labels || {})[key] || def);
+
+  // ================================================================ 长期目标（按年度，从 Excel 粘贴）
+  // settings.goals = { unit, at:'fy'|'cy', cols:[{name, link}], rows:[{y, v:[…]}] }
+  const GOAL_LINKS = () => [['', '不对比（仅作参考）'], ['mizuhoBal', lbl('mizuhoBal', 'Mizuho貯金')], ['nisaP', lbl('nisaP', 'NISA元金')],
+    ['nisaV', lbl('nisaV', 'NISA運用資産')], ['total', lbl('total', 'SUM（残り＋貯金＋NISA元金）')], ['totalValue', 'SUM（NISA 按評価額）'], ['remain', lbl('remain', '今月残り')]];
+  const GOAL_UNITS = [[1, '円'], [1000, '千円'], [10000, '万円'], [1000000, '百万円']];
+  const goalGuess = (name) => (/貯金|貯蓄|mizuho|储蓄|存款/i.test(name) ? 'mizuhoBal' : /元金|本金/.test(name) ? 'nisaP'
+    : /JPY|運用|評価|评价|nisa/i.test(name) ? 'nisaV' : /^SUM|総資産|总资产/i.test(name) ? 'total' : /残/.test(name) ? 'remain' : '');
+  function parseGoals(text) {
+    const lines = text.replace(/\r/g, '').split('\n').filter((l) => l.trim());
+    const split = (l) => (l.includes('\t') ? l.split('\t') : l.trim().split(/\s*,\s*|\s{2,}/));
+    const num = (x) => { const t = String(x || '').replace(/[,，¥円\s]/g, ''); if (t === '') return null; const v = Number(t); return isFinite(v) ? v : null; };
+    let head = null; const rows = [];
+    lines.forEach((l) => {
+      const c = split(l), y = parseInt(String(c[0]).trim(), 10);
+      if (/^\s*\d{4}/.test(c[0]) && y > 1900 && y < 2200) rows.push({ y, v: c.slice(1).map(num) });
+      else if (!rows.length) head = c;
+    });
+    if (!rows.length) return null;
+    const n = Math.max(...rows.map((r) => r.v.length), head ? head.length - 1 : 0);
+    rows.forEach((r) => { while (r.v.length < n) r.v.push(null); });
+    // 去掉整列为空、且没有列名的列
+    const cols = [];
+    for (let i = 0; i < n; i++) {
+      const name = head && head[i + 1] ? String(head[i + 1]).trim() : '';
+      cols.push({ name: name || `列${i + 2}`, link: goalGuess(name), empty: !name && rows.every((r) => r.v[i] === null) });
+    }
+    const keep = cols.map((c, i) => (c.empty ? -1 : i)).filter((i) => i >= 0);
+    const big = rows.some((r) => r.v.some((x) => x !== null && Math.abs(x) >= 100000));
+    return { unit: big ? 1 : 10000, at: 'fy', yearName: head && head[0] ? String(head[0]).trim() : '年度',
+      cols: keep.map((i) => ({ name: cols[i].name, link: cols[i].link })), rows: rows.map((r) => ({ y: r.y, v: keep.map((i) => r.v[i]) })) };
+  }
+  const goalYm = (g, y) => (g.at === 'cy' ? `${y}-12` : `${y + 1}-03`);
+  const goalYearOf = (g, ym) => (g.at === 'cy' ? +ym.slice(0, 4) : E.fiscalYear(ym));
+  // 某个项目在 ym 所属年度的目标金额（円），没有则 null
+  function goalTarget(key, ym) {
+    const g = data.settings.goals; if (!g || !g.rows) return null;
+    const ci = g.cols.findIndex((c) => c.link === key); if (ci < 0) return null;
+    const row = g.rows.find((r) => r.y === goalYearOf(g, ym));
+    return row && row.v[ci] !== null ? row.v[ci] * g.unit : null;
+  }
   function setLabel(key, name) {
     const S = S_(); S.labels = { ...(S.labels || {}) };
     if (name) S.labels[key] = name; else delete S.labels[key];
@@ -1850,6 +1921,7 @@
         </div>
         <div class="card" id="syncCard"></div>
         <div class="card" id="catCard" style="grid-column:1/-1"></div>
+        <div class="card" id="goalSet" style="grid-column:1/-1"></div>
         <div class="card" id="labCard" style="grid-column:1/-1"></div>
         <div class="card"><h2>设置</h2>
           <div class="form-grid">
@@ -1869,6 +1941,7 @@
     renderSyncCard();
     renderCatCard();
     renderLabCard();
+    renderGoalSet();
     $('#dExport').onclick = exportJson;
     $('#dImport').onclick = () => $('#fileIn').click();
     $('#dCsv').onclick = exportCsv;
@@ -1887,6 +1960,50 @@
 
   // ---------------------------------------------------------------- 分类与支付方式的编辑
   const newId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  // 长期目标：粘贴 Excel 表格 → 选择每列对比的项目
+  function renderGoalSet(draft) {
+    const card = $('#goalSet'); if (!card) return;
+    const g = draft || data.settings.goals;
+    const pasteBox = (open) => `<details class="gpaste" ${open ? 'open' : ''}><summary>${g ? '重新粘贴（替换现在的目标表）' : '粘贴目标表'}</summary>
+      <p class="small muted">在 Excel 里选中整张表（第一行是列名，第一列是年份），复制后粘贴到下面。</p>
+      <textarea id="gIn" class="in" rows="6" placeholder="年度	貯金	元金	JPY
+2026	50	150	150
+2027	100	400	415"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn primary" id="gParse">读取表格</button></div></details>`;
+    if (!g) {
+      card.innerHTML = `<h2>长期目标</h2><p class="muted small">按年份设定目标金额（例如每年年末的貯金、NISA元金、運用資産），概览页会逐年对比实绩和预测。</p>${pasteBox(true)}`;
+    } else {
+      const sample = g.rows.slice(0, 4);
+      card.innerHTML = `<h2>长期目标 ${draft ? '<span class="tag tin">未保存</span>' : ''}</h2>
+        <p class="muted small">共 ${g.rows.length} 年（${g.rows[0].y}〜${g.rows[g.rows.length - 1].y}）、${g.cols.length} 列。为每列选择要对比的项目；「不对比」的列只在概览里作为参考显示（例如年龄、大额支出）。</p>
+        <div class="form-grid" style="margin-bottom:10px">
+          <div><label for="gUnit">表格里的金额单位</label><select id="gUnit" class="in">${GOAL_UNITS.map(([v, n]) => `<option value="${v}" ${v === g.unit ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <div><label for="gAt">年份对应的时点</label><select id="gAt" class="in"><option value="fy" ${g.at !== 'cy' ? 'selected' : ''}>年度末（次年 3 月）</option><option value="cy" ${g.at === 'cy' ? 'selected' : ''}>当年 12 月</option></select></div>
+        </div>
+        <table class="list gcols"><thead><tr><th>列名</th><th>对比的项目</th><th class="num">前几年的值</th></tr></thead><tbody>
+        ${g.cols.map((c, i) => `<tr><td><input class="in" data-gname="${i}" value="${esc(c.name)}"></td>
+          <td><select class="in" data-glink="${i}">${GOAL_LINKS().map(([k, n]) => `<option value="${k}" ${k === c.link ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
+          <td class="num muted small">${sample.map((r) => (r.v[i] === null ? '—' : plain(r.v[i]))).join(' · ')}</td></tr>`).join('')}
+        </tbody></table>
+        <div class="row" style="margin-top:12px"><button class="btn primary" id="gSave">保存目标</button>${draft ? '<button class="btn" id="gCancel">取消</button>' : '<button class="btn danger" id="gDel">删除目标表</button>'}</div>
+        ${pasteBox(false)}`;
+      const read = () => {
+        const out = JSON.parse(JSON.stringify(g));
+        out.unit = +$('#gUnit').value; out.at = $('#gAt').value;
+        card.querySelectorAll('[data-gname]').forEach((x) => { out.cols[+x.dataset.gname].name = x.value.trim() || out.cols[+x.dataset.gname].name; });
+        card.querySelectorAll('[data-glink]').forEach((x) => { out.cols[+x.dataset.glink].link = x.value; });
+        return out;
+      };
+      $('#gSave').onclick = () => { data.settings.goals = read(); save('长期目标已保存'); };
+      if ($('#gCancel')) $('#gCancel').onclick = () => renderGoalSet();
+      if ($('#gDel')) $('#gDel').onclick = () => { if (!confirm('删除长期目标表？（可以用撤销恢复）')) return; delete data.settings.goals; save('已删除长期目标', { undoable: true }); };
+    }
+    $('#gParse').onclick = () => {
+      const p = parseGoals($('#gIn').value);
+      if (!p) { toast('没有读到以年份开头的行'); return; }
+      renderGoalSet(p); toast(`读到 ${p.rows.length} 年、${p.cols.length} 列，请确认后保存`);
+    };
+  }
   // 项目名称：收入 / 储蓄 / 余额等固定项目和区块标题
   function renderLabCard() {
     const card = $('#labCard'); if (!card) return;

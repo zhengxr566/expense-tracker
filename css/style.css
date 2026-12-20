@@ -594,3 +594,18 @@ body.filling, body.filling * { cursor: crosshair !important; user-select: none; 
 .fillopts button { border: 0; background: none; padding: 4px 8px; border-radius: 6px; color: var(--text-2); cursor: pointer; font: inherit; }
 .fillopts button:hover { background: var(--surface-2); color: var(--text); }
 .fillopts button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* 长期目标 */
+.goalwrap { max-height: 440px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.goaltbl { margin: 0; }
+.goaltbl thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; vertical-align: bottom; }
+.goaltbl th small { display: block; font-weight: 400; font-size: 10.5px; color: var(--accent); }
+.goaltbl td.gl b { display: block; font-weight: 600; }
+.goaltbl .gsub { display: block; font-size: 11px; white-space: nowrap; }
+.goaltbl td.gfc { background: var(--fc-bg, transparent); }
+.goaltbl tr.gnow td { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }
+.goaltbl tr.gnow td:first-child { font-weight: 700; color: var(--accent); }
+.gcols .in { width: 100%; }
+.gpaste { margin-top: 14px; }
+.gpaste summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+.gpaste textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }

@@ -96,9 +96,18 @@
     renderBanner();
     const app = $('#app');
     if (!monthsList().length && view.tab !== 'data') { app.innerHTML = emptyHtml(); bindEmpty(); return; }
+    document.body.classList.toggle('wide', view.tab === 'table');   // 月度表：用满整个窗口宽度
     ({ dash: renderDash, table: renderTable, plan: renderPlan, data: renderData })[view.tab](app);
     window.scrollTo(0, sy);
+    fitTable();
   }
+  // 月度表的高度 = 从表格顶端到窗口底部（说明文字换行多少都刚好填满，不出现整页滚动）
+  function fitTable() {
+    const w = $('.tbl-wrap'); if (!w || isNarrow()) return;
+    const top = w.getBoundingClientRect().top + window.scrollY;
+    w.style.maxHeight = Math.max(320, window.innerHeight - top - 16) + 'px';
+  }
+  window.addEventListener('resize', () => { if (view.tab === 'table') fitTable(); });
 
   // 已到来但仍是「预测」的月份 → 提示转为实绩
   function renderBanner() {

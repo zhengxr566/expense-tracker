@@ -432,3 +432,7 @@ input.in.strong { font-weight: 650; }
 .mrow.calc .mv { color: var(--text-2); }
 .mrow.calc.ov .mv { color: var(--ov); }
 .mrow.calc.ov .mv::before { content: "● "; font-size: 9px; vertical-align: 2px; }
+
+/* 月度表页面用满整个窗口宽度 */
+body.wide main, body.wide #banner { max-width: none; }
+body.wide main { padding-bottom: 16px; }

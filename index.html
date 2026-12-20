@@ -7,20 +7,21 @@
 <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>记账 · 收支与预测</title>
-<link rel="stylesheet" href="css/style.css?v=20261220i">
+<link rel="stylesheet" href="css/style.css?v=20261220k">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23257de0'/><text x='50' y='72' font-size='64' text-anchor='middle' fill='white' font-family='system-ui'>¥</text></svg>">
 </head>
 <body>
 <div class="shell">
   <aside class="side">
-    <div class="brand"><span class="logo">¥</span><div><b>记账</b><small>实绩 · 预测</small></div></div>
+    <span class="side-rz" id="sideRz" title="拖动调整宽度 · 双击收起/展开"></span>
+    <div class="brand"><span class="logo">¥</span><div><b>记账</b><small>实绩 · 预测</small></div><button class="side-tg" id="sideTg" title="收起侧栏">«</button></div>
     <nav class="nav" role="tablist">
-      <button data-tab="dash"><svg viewBox="0 0 24 24"><path d="M4 13h6V4H4zm0 7h6v-5H4zm10 0h6v-9h-6zm0-16v5h6V4z"/></svg><span>概览</span></button>
-      <button data-tab="table"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M4 15h16M10 5v14"/></svg><span>月度表</span></button>
-      <button data-tab="plan"><svg viewBox="0 0 24 24"><path d="M5 19V9m5 10V5m5 14v-7m5 7V8"/></svg><span>预实对比</span></button>
-      <button data-tab="data"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1l.4 2.5h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4z"/></svg><span>数据与设置</span></button>
+      <button data-tab="dash" title="概览"><svg viewBox="0 0 24 24"><path d="M4 13h6V4H4zm0 7h6v-5H4zm10 0h6v-9h-6zm0-16v5h6V4z"/></svg><span>概览</span></button>
+      <button data-tab="table" title="月度表"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M4 15h16M10 5v14"/></svg><span>月度表</span></button>
+      <button data-tab="plan" title="预实对比"><svg viewBox="0 0 24 24"><path d="M5 19V9m5 10V5m5 14v-7m5 7V8"/></svg><span>预实对比</span></button>
+      <button data-tab="data" title="数据与设置"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1l.4 2.5h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4z"/></svg><span>数据与设置</span></button>
     </nav>
-    <button class="qa-btn" data-qa><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>记一笔</span><kbd>N</kbd></button>
+    <button class="qa-btn" data-qa title="记一笔 (N)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>记一笔</span><kbd>N</kbd></button>
     <div class="side-foot">
       <span id="syncState" class="sync-state off"></span>
       <div class="legend-key"><span class="pill actual">实绩</span><span class="pill forecast">预测</span></div>
@@ -45,9 +46,9 @@
 <div id="modal" class="modal" hidden></div>
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
 
-<script src="js/engine.js?v=20261220i"></script>
-<script src="js/charts.js?v=20261220i"></script>
-<script src="js/sync.js?v=20261220i"></script>
-<script src="js/app.js?v=20261220i"></script>
+<script src="js/engine.js?v=20261220k"></script>
+<script src="js/charts.js?v=20261220k"></script>
+<script src="js/sync.js?v=20261220k"></script>
+<script src="js/app.js?v=20261220k"></script>
 </body>
 </html>

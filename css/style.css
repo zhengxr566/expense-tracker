@@ -494,3 +494,20 @@ body.wide main { padding-bottom: 16px; }
 .fxbtns { margin-top: 10px; gap: 6px; }
 #propsBtn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 @media (max-width: 1100px) { .props { width: 250px; } }
+
+/* ---------------- 左侧栏：可收起成图标栏、可拖动宽度 ---------------- */
+.side-rz { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; cursor: col-resize; z-index: 5; touch-action: none; }
+.side-rz:hover, body.side-resizing .side-rz { box-shadow: inset -3px 0 0 var(--accent); }
+body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-select: none; }
+.side-tg { margin-left: auto; border: 0; background: none; cursor: pointer; color: var(--text-3); font-size: 16px; line-height: 1; padding: 4px 6px; border-radius: 6px; }
+.side-tg:hover { background: var(--surface-2); color: var(--accent); }
+.nav button span, .qa-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.sidemini .side { padding: 14px 8px; align-items: center; }
+body.sidemini .brand { flex-direction: column; gap: 6px; padding: 0 0 12px; }
+body.sidemini .brand div, body.sidemini .nav button span, body.sidemini .qa-btn span, body.sidemini .qa-btn kbd, body.sidemini .side-foot .legend-key { display: none; }
+body.sidemini .side-tg { margin: 0; }
+body.sidemini .nav button { justify-content: center; padding: 10px; }
+body.sidemini .qa-btn { padding: 10px; }
+body.sidemini .side-foot { padding: 8px 0 0; }
+body.sidemini .side-foot .sync-state { font-size: 0; } body.sidemini .side-foot .sync-state::first-letter { font-size: 14px; }
+@media (max-width: 900px) { .side-tg, .side-rz { display: none; } }

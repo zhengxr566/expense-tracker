@@ -1200,7 +1200,7 @@
   function paintSel() {
     document.querySelectorAll('.sheet td.sel, .sheet td.insel').forEach((td) => td.classList.remove('sel', 'insel'));
     const info = $('#selInfo');
-    if (!sel) { if (info) info.textContent = ''; return; }
+    if (!sel) { if (info) info.textContent = ''; renderProps(); return; }
     const cells = selCells();
     cells.forEach((td) => td.classList.add('insel'));
     const f = cellAt(sel.f.rk, sel.f.ym); if (f) f.classList.add('sel');
@@ -1815,5 +1815,29 @@
   Sync.init({ getData: () => data, setData: setDataFromSync, onStatus: renderSyncState });
 
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (view.tab === 'dash') render(); }, 150); });
+  // ---- 左侧栏：收起成图标栏 / 拖动右边缘调整宽度（按设备记住）----
+  function applySide() {
+    const mini = ui.side === 'mini';
+    document.body.classList.toggle('sidemini', mini);
+    document.body.style.setProperty('--side-w', mini ? '64px' : (typeof ui.side === 'number' ? ui.side : 216) + 'px');
+    const t = $('#sideTg'); if (t) { t.textContent = mini ? '»' : '«'; t.title = mini ? '展开侧栏' : '收起侧栏'; }
+    if (view.tab === 'table') fitTable();
+  }
+  $('#sideTg').onclick = () => { ui.side = ui.side === 'mini' ? (ui.sideW || 216) : 'mini'; saveUi(); applySide(); };
+  (() => {
+    const rz = $('#sideRz');
+    rz.addEventListener('dblclick', () => $('#sideTg').click());
+    rz.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); rz.setPointerCapture(e.pointerId); document.body.classList.add('side-resizing');
+      const mv = (ev) => {
+        const w = Math.round(ev.clientX);
+        if (w < 130) ui.side = 'mini'; else { ui.side = Math.min(360, w); ui.sideW = ui.side; }
+        applySide();
+      };
+      const up = () => { rz.removeEventListener('pointermove', mv); rz.removeEventListener('pointerup', up); rz.removeEventListener('pointercancel', up); document.body.classList.remove('side-resizing'); saveUi(); };
+      rz.addEventListener('pointermove', mv); rz.addEventListener('pointerup', up); rz.addEventListener('pointercancel', up);
+    });
+  })();
+  applySide();
   render();
 })();

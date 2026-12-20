@@ -704,3 +704,4 @@ body.filling, body.filling * { cursor: crosshair !important; user-select: none; 
 .dash table.list th { font-size: 11.5px; text-transform: none; letter-spacing: .02em; }
 .dash table.list tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 80%, transparent); }
 .dash table.list td.num { font-variant-numeric: tabular-nums; }
+.goaltbl .gdiff { font-weight: 600; letter-spacing: -.01em; }

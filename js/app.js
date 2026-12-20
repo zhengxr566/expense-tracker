@@ -292,7 +292,7 @@
         if (!res) return `<td class="num gl"><b>${f(t)}</b><span class="gsub muted">无数据</span></td>`;
         const a = res[c.link] / u, pct = t ? (a / t) * 100 : null, ok = a >= t;
         return `<td class="num gl ${isFc(ym) ? 'gfc' : ''}" title="${ymLabel(ym)} ${isFc(ym) ? '预测' : '实绩'}：${yen(res[c.link])}"><b>${f(t)}</b>
-          <span class="gsub ${ok ? 'up' : 'down'}">${isFc(ym) ? '预' : '实'} ${f(Math.round(a))}${pct !== null ? ` · ${pct.toFixed(0)}%` : ''}</span>
+          <span class="gsub ${ok ? 'up' : 'down'}">${isFc(ym) ? '预' : '实'} ${f(Math.round(a))}<span class="gdiff">（${Math.round(a - t) >= 0 ? '+' : '−'}${f(Math.abs(Math.round(a - t)))}）</span>${pct !== null ? ` · ${pct.toFixed(0)}%` : ''}</span>
           ${pct !== null ? `<i class="gbar ${ok ? 'ok' : 'ng'} ${isFc(ym) ? 'f' : ''}"><b style="width:${Math.max(2, Math.min(100, pct)).toFixed(0)}%"></b></i>` : ''}</td>`;
       }).join('');
       return `<tr class="${row.y === curY ? 'gnow' : ''}"><td>${row.y}</td>${tds}</tr>`;

@@ -357,7 +357,7 @@
         <button class="btn small ${ui.props === false ? '' : 'on'}" id="propsBtn" title="显示 / 隐藏右侧属性栏">▤ 属性栏</button>
         <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span class="legend-swatch in"></span>输入 · <span class="legend-swatch calc"></span>自动计算（也可填写覆盖） · <span style="color:var(--ov)">●</span> 已手动覆盖（<kbd>Del</kbd> 恢复自动） · <i>斜体</i> 自动计算</div>
       </div>
-      <div class="tbl-area ${ui.props === false ? 'noprops' : ''}"><div class="tbl-wrap"><table class="sheet${(ui.labW || 260) < 200 ? ' narrowlab' : ''}" style="--labw:${ui.labW || 260}px">
+      <div class="tbl-area"><div class="tbl-wrap"><table class="sheet${(ui.labW || 260) < 200 ? ' narrowlab' : ''}" style="--labw:${ui.labW || 260}px">
         <thead><tr><th class="lab">项目<span class="colresize" title="拖动调整宽度 · 双击自动适应"></span></th>${head}<th class="yr">年度合计</th></tr></thead>
         <tbody>${body}</tbody></table></div>
         <aside class="props" id="props"></aside></div>
@@ -400,6 +400,7 @@
       td.addEventListener('dblclick', () => { if (td.dataset.k) openEditor(td); });
     });
     $('#propsBtn').onclick = () => { ui.props = ui.props === false; saveUi(); render(); };
+    if (!window.__propsRz) { window.__propsRz = true; window.addEventListener('resize', () => { const b = $('#props'); if (b && !isNarrow()) propsFrame(b); }); }
     paintSel();
     app.querySelectorAll('button[data-newitem]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, 'newitem:' + b.dataset.newitem); }));
     app.querySelectorAll('button.mng').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, b.dataset.mng); }));
@@ -763,14 +764,84 @@
     render();
     const d = document.querySelector(`#props details[data-sec="${sec}"]`); if (d) d.scrollIntoView({ block: 'nearest' });
   }
-  function renderProps() {
-    const box = $('#props'); if (!box || ui.props === false) return;
+  // 停靠 / 收起 / 浮动 / 宽度：作用在 <aside> 本身（重绘内容时保持）
+  function propsFrame(box) {
+    const fl = ui.props !== false && ui.propsFloat;
+    box.classList.toggle('collapsed', ui.props === false);
+    box.classList.toggle('floating', !!fl);
+    box.closest('.tbl-area').classList.toggle('pfloat', !!fl);
+    const w = Math.max(220, Math.min(620, ui.propsW || 300));
+    box.style.width = ui.props === false ? '' : w + 'px';
+    if (fl) {
+      const x = Math.max(0, Math.min(fl.x, window.innerWidth - 120)), y = Math.max(0, Math.min(fl.y, window.innerHeight - 60));
+      box.style.left = x + 'px'; box.style.top = y + 'px'; box.style.maxHeight = Math.max(240, window.innerHeight - y - 16) + 'px';
+    } else { box.style.left = ''; box.style.top = ''; const wr = $('.tbl-wrap'); if (wr && wr.style.maxHeight) box.style.maxHeight = wr.style.maxHeight; }
+  }
+  function bindPropsFrame(box) {
+    // 左边缘拖动 = 调整宽度
+    const rz = box.querySelector('.presize');
+    if (rz) rz.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); rz.setPointerCapture(e.pointerId);
+      const x0 = e.clientX, w0 = box.getBoundingClientRect().width;
+      const mv = (ev) => { ui.propsW = Math.round(Math.max(220, Math.min(620, w0 - (ev.clientX - x0)))); box.style.width = ui.propsW + 'px'; };
+      const up = () => { rz.removeEventListener('pointermove', mv); rz.removeEventListener('pointerup', up); rz.removeEventListener('pointercancel', up); saveUi(); };
+      rz.addEventListener('pointermove', mv); rz.addEventListener('pointerup', up); rz.addEventListener('pointercancel', up);
+    });
+    // 拖动标题栏 = 拖出成浮动窗口；拖回窗口右边缘 = 重新停靠
+    const hd = box.querySelector('.phead');
+    if (hd) hd.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      e.preventDefault(); hd.setPointerCapture(e.pointerId);
+      const r0 = box.getBoundingClientRect(), dx = e.clientX - r0.left, dy = e.clientY - r0.top;
+      let moved = false;
+      const mv = (ev) => {
+        if (!moved && Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) < 6) return;
+        moved = true;
+        ui.propsFloat = { x: ev.clientX - dx, y: ev.clientY - dy }; propsFrame(box);
+        box.classList.toggle('dockhint', ev.clientX > window.innerWidth - 48);
+      };
+      const up = (ev) => {
+        hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up);
+        box.classList.remove('dockhint');
+        if (moved && ev.clientX > window.innerWidth - 48) ui.propsFloat = null;
+        if (moved) { saveUi(); propsFrame(box); renderProps(); }
+      };
+      hd.addEventListener('pointermove', mv); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up);
+    });
+  }
+  // 手机：同样的属性内容以底部面板显示
+  function openPropsSheet(td) {
+    const p0 = posOf(td); sel = { a: p0, f: p0 };
+    const p = $('#pop'); p.hidden = false; editing = null; popAnchor = td; popRect = td.getBoundingClientRect();
+    p.innerHTML = '<div class="props sheetprops"></div>';
+    renderProps(p.firstChild);
+    placePop();
+  }
+  function renderProps(target) {
+    const sheet = !!target;
+    const box = target || $('#props'); if (!box) return;
+    if (!sheet) {
+      if (isNarrow()) return;
+      propsFrame(box);
+      if (ui.props === false) {
+        box.innerHTML = '<button class="ptab" id="propsOpen" title="展开属性栏">‹ 属性</button>';
+        $('#propsOpen').onclick = () => { ui.props = true; saveUi(); propsFrame(box); renderProps(); fitTable(); };
+        return;
+      }
+    }
     const sec = (id, title, body) => `<details data-sec="${id}" ${ui.propSec[id] === false ? '' : 'open'}><summary>${title}</summary><div class="pbody">${body}</div></details>`;
-    const head = `<div class="phead"><b>属性</b><button class="btn icon small" id="propsClose" title="收起属性栏">×</button></div>`;
+    const head = sheet ? `<div class="phead"><b>属性</b><button class="btn icon small" id="propsClose" title="关闭">×</button></div>`
+      : `<span class="presize" title="拖动调整宽度"></span><div class="phead" title="拖动标题栏可移出成浮动窗口；拖回右边缘重新停靠"><b>⠿ 属性</b><span>${ui.propsFloat ? '<button class="btn icon small" id="propsDock" title="停靠到右侧">⇥</button>' : ''}<button class="btn icon small" id="propsClose" title="收起属性栏">›</button></span></div>`;
+    const closeIt = () => { if (sheet) { closePop(); return; } ui.props = false; saveUi(); propsFrame(box); renderProps(); };
+    const bindHead = () => {
+      $('#propsClose').onclick = closeIt;
+      if ($('#propsDock')) $('#propsDock').onclick = () => { ui.propsFloat = null; saveUi(); propsFrame(box); renderProps(); };
+      if (!sheet) bindPropsFrame(box);
+    };
     const f = sel && cellAt(sel.f.rk, sel.f.ym);
     if (!f) {
       box.innerHTML = head + '<div class="pempty">选中表格中的一个格子，<br>在这里查看和修改它的数值、备注和计算公式。</div>';
-      $('#propsClose').onclick = () => { ui.props = false; saveUi(); render(); };
+      bindHead();
       return;
     }
     const ym = f.dataset.ym, k = f.dataset.k || '', m = data.months[ym], r = calc.res[ym];
@@ -833,7 +904,7 @@
     box.innerHTML = html;
 
     // 绑定
-    $('#propsClose').onclick = () => { ui.props = false; saveUi(); render(); };
+    bindHead();
     box.querySelectorAll('details[data-sec]').forEach((d) => d.addEventListener('toggle', () => { ui.propSec[d.dataset.sec] = d.open; saveUi(); }));
     const vi = $('#prVal');
     if (vi) {
@@ -1022,6 +1093,7 @@
     let fxInfo = '';
     if (calcKey && E.DEFAULT_FORMULAS[calcKey]) fxInfo = `<div class="fxline">${esc(formulaText(calcKey))} <button class="link" id="pFx">修改公式</button></div>`;
     else if (calcKey && calcKey.startsWith('c:')) fxInfo = `<div class="fxline">= 归入这个分类的项目之和 <button class="link" id="pFx">查看</button></div>`;
+    else if (isNarrow()) fxInfo = `<div class="fxline"><button class="link" id="pFx">数据来源 · 属性…</button></div>`;
     // 分配行：显示所属分类
     let catInfo = '';
     if (k.startsWith('a:')) {
@@ -1057,7 +1129,7 @@
       else if (r.top < 8) window.scrollBy(0, r.top - 8);
     }
     positionPop();
-    if ($('#pFx')) $('#pFx').onclick = (e) => { e.preventDefault(); const p0 = posOf(td); sel = { a: p0, f: p0 }; openPropsSection('fx'); };
+    if ($('#pFx')) $('#pFx').onclick = (e) => { e.preventDefault(); if (isNarrow()) { ui.propSec.fx = true; openPropsSheet(td); return; } const p0 = posOf(td); sel = { a: p0, f: p0 }; openPropsSection('fx'); };
     const inp = $('#pVal'); inp.focus({ preventScroll: true }); inp.select();
 
     const parse = () => parseNum(inp.value);

@@ -441,7 +441,18 @@ body.wide main { padding-bottom: 16px; }
 .tbl-area { display: flex; gap: 12px; align-items: flex-start; }
 .tbl-area > .tbl-wrap { flex: 1; min-width: 0; }
 .props { flex: none; width: 300px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); font-size: 13px; }
-.tbl-area.noprops .props { display: none; }
+.props { position: relative; }
+.props.collapsed { width: 30px !important; overflow: hidden; }
+.props .ptab { writing-mode: vertical-rl; border: 0; background: none; cursor: pointer; color: var(--text-2); font: inherit; font-size: 12.5px; padding: 14px 6px; width: 100%; letter-spacing: .1em; }
+.props .ptab:hover { color: var(--accent); background: var(--accent-soft); }
+.props .presize { position: absolute; left: -2px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 3; touch-action: none; }
+.props .presize:hover { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.props .phead { cursor: move; touch-action: none; }
+.props .phead > span { display: flex; gap: 2px; }
+.props.floating { position: fixed; z-index: 60; box-shadow: var(--shadow-lg); }
+.props.dockhint { outline: 3px solid var(--accent); }
+.sheetprops { width: auto !important; border: 0; box-shadow: none; background: none; overflow: visible; margin: -8px -4px 0; }
+.sheetprops .phead { cursor: default; position: static; }
 .props .phead { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px 14px; position: sticky; top: 0; background: var(--surface); z-index: 1; }
 .props .phead b { font-size: 12px; color: var(--text-2); letter-spacing: .06em; }
 .props .pempty { padding: 24px 16px; color: var(--text-3); line-height: 1.7; text-align: center; }

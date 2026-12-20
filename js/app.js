@@ -283,16 +283,20 @@
     const curY = goalYearOf(g, cur);
     const refN = g.cols.filter((c) => !c.link).length;
     const show = g.cols.map((c, i) => [c, i]).filter(([c]) => c.link || ui.goalAll);
-    const body = g.rows.map((row) => {
+    // 元金：括号里显示计划比上一年增加了多少
+    const incOf = (ri, i) => { const p = g.rows[ri - 1], t = g.rows[ri].v[i]; return p && p.y === g.rows[ri].y - 1 && p.v[i] !== null && t !== null ? t - p.v[i] : null; };
+    const incHtml = (ri, i) => { const d = incOf(ri, i); return d === null ? '' : `<span class="ginc">（${d >= 0 ? '+' : '−'}${f(Math.abs(d))}）</span>`; };
+    const body = g.rows.map((row, ri) => {
       const ym = goalYm(g, row.y), res = calc.res[ym];
       const tds = show.map(([c, i]) => {
         const t = row.v[i];
         if (!c.link) return `<td class="num muted">${f(t)}</td>`;
         if (t === null) return '<td></td>';
-        if (!res) return `<td class="num gl"><b>${f(t)}</b><span class="gsub muted">无数据</span></td>`;
+        const inc = c.link === 'nisaP' ? incHtml(ri, i) : '';
+        if (!res) return `<td class="num gl"><b>${f(t)}${inc}</b><span class="gsub muted">无数据</span></td>`;
         const a = res[c.link] / u, pct = t ? (a / t) * 100 : null, ok = a >= t;
-        return `<td class="num gl ${isFc(ym) ? 'gfc' : ''}" title="${ymLabel(ym)} ${isFc(ym) ? '预测' : '实绩'}：${yen(res[c.link])}"><b>${f(t)}</b>
-          <span class="gsub ${ok ? 'up' : 'down'}">${isFc(ym) ? '预' : '实'} ${f(Math.round(a))}<span class="gdiff">（${Math.round(a - t) >= 0 ? '+' : '−'}${f(Math.abs(Math.round(a - t)))}）</span>${pct !== null ? ` · ${pct.toFixed(0)}%` : ''}</span>
+        return `<td class="num gl ${isFc(ym) ? 'gfc' : ''}" title="${ymLabel(ym)} ${isFc(ym) ? '预测' : '实绩'}：${yen(res[c.link])}"><b>${f(t)}${inc}</b>
+          <span class="gsub ${ok ? 'up' : 'down'}">${isFc(ym) ? '预' : '实'} ${f(Math.round(a))}${pct !== null ? ` · ${pct.toFixed(0)}%` : ''}</span>
           ${pct !== null ? `<i class="gbar ${ok ? 'ok' : 'ng'} ${isFc(ym) ? 'f' : ''}"><b style="width:${Math.max(2, Math.min(100, pct)).toFixed(0)}%"></b></i>` : ''}</td>`;
       }).join('');
       return `<tr class="${row.y === curY ? 'gnow' : ''}"><td>${row.y}</td>${tds}</tr>`;

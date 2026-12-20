@@ -319,7 +319,7 @@
       }
       const label = row.l;
       const cls = `${row.cls || ''}`;
-      let yr = 0;
+      let yr = 0, yn = 0;
       const cells = cols.map((ym) => {
         const m = data.months[ym];
         const r = res[ym];
@@ -353,7 +353,7 @@
         if (note && !(row.c && row.c.startsWith('c:'))) kls += ' has-note';
         if (val < 0) kls += ' neg';
         if (!val) kls += ' zero';
-        yr += val;
+        yr += val; yn++;
         const title = [note, kls.includes(' ov') ? (row.ov.startsWith('ov_') ? '余额实绩值（覆盖计算值）' : '手动填写（覆盖计算值，清空恢复自动）') : '', kls.includes('auto') ? row.hint : '', kls.includes('from-plan') ? '仍是预测时的计划值' : ''].filter(Boolean).join(' · ');
         return `<td class="${kls}" ${attrs} ${title ? `title="${esc(title)}"` : ''}>${val ? plain(val) : '–'}</td>`;
       }).join('');
@@ -362,7 +362,7 @@
         const m = data.months[ym], r = res[ym]; if (!m || !r) return true;
         return !(row.i ? (typeof m.v[row.i] === 'number' ? m.v[row.i] : row.auto ? r[row.auto] : 0) : r[row.c]);
       })) return '';
-      const yrCell = sumable(row) ? `<td class="num yr">${plain(yr)}</td>` : '<td class="yr"></td>';
+      const yrCell = sumable(row) ? `<td class="num yr" data-raw="${ui.yrAvg ? Math.round(yr / (yn || 1)) : yr}">${plain(ui.yrAvg ? Math.round(yr / (yn || 1)) : yr)}</td>` : '<td class="yr"></td>';
       const lvl = row.lvl ? `lvl${Math.min(row.lvl, 5)}` : '';
       const tri = isParent ? `<span class="tri">${collapsed ? '▸' : '▾'}</span>` : '<span class="tri"></span>';
       // 支付方式下的行：标出所属大分類
@@ -398,7 +398,7 @@
         <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span class="legend-swatch in"></span>输入 · <span class="legend-swatch calc"></span>自动计算（也可填写覆盖） · <span style="color:var(--ov)">●</span> 已手动覆盖（<kbd>Del</kbd> 恢复自动） · <i>斜体</i> 自动计算</div>
       </div>
       <div class="tbl-area"><div class="tbl-wrap"><table class="sheet${(ui.labW || 260) < 200 ? ' narrowlab' : ''}" style="--labw:${ui.labW || 260}px">
-        <thead><tr><th class="lab">项目<span class="colresize" title="拖动调整宽度 · 双击自动适应"></span></th>${head}<th class="yr">年度合计</th></tr></thead>
+        <thead><tr><th class="lab">项目<span class="colresize" title="拖动调整宽度 · 双击自动适应"></span></th>${head}<th class="yr yrhead" id="yrHead" title="点击切换：年度合计 ⇄ 月平均（按有数据的月份平均）">${ui.yrAvg ? '月平均' : '年度合计'} <span class="sw">⇄</span><small>${ui.yrAvg ? `${cols.filter((ym) => data.months[ym] && res[ym]).length} 个月` : ''}</small></th></tr></thead>
         <tbody>${body}</tbody></table></div>
         <aside class="props" id="props"></aside></div>
       </div>
@@ -423,6 +423,7 @@
       layout.forEach((row, i) => { const nx = layout[i + 1]; if (!row.h && nx && !nx.h && (nx.lvl || 0) > (row.lvl || 0)) ui.collapsed[rowKey(row)] = true; });
       saveUi(); render();
     };
+    $('#yrHead').onclick = () => { ui.yrAvg = !ui.yrAvg; saveUi(); render(); };
     $('#hideEmpty').onchange = (e) => { ui.hideEmpty = e.target.checked; saveUi(); render(); };
     $('#showItems').onchange = (e) => { ui.showItems = e.target.checked; saveUi(); render(); };
     // 保持表格滚动位置（编辑、折叠后不跳回顶部）

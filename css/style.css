@@ -548,3 +548,9 @@ body.sidemini .side-foot .sync-state { font-size: 0; } body.sidemini .side-foot 
   main { padding-bottom: 24px; }
   .toast { bottom: 24px; }
 }
+
+/* 年度合计 ⇄ 月平均 */
+.sheet thead th.yrhead { cursor: pointer; user-select: none; }
+.sheet thead th.yrhead:hover { color: var(--accent); }
+.sheet thead th.yrhead .sw { font-size: 11px; opacity: .6; }
+.sheet thead th.yrhead small { display: block; font-weight: 400; font-size: 10.5px; color: var(--text-3); }

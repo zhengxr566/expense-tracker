@@ -1971,6 +1971,13 @@
 
   // ---------------------------------------------------------------- 分类与支付方式的编辑
   const newId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  // 比上一年增加了多少（按年份找上一年，不要求顺序）
+  function goalIncText(g, ri, ci) {
+    const r = g.rows[ri], t = r && r.v[ci]; if (t === null || t === undefined) return '';
+    const p = g.rows.find((x) => x.y === r.y - 1); if (!p || p.v[ci] === null) return '<span class="muted">—</span>';
+    const d = Math.round((t - p.v[ci]) * 100) / 100;
+    return `<span class="${d > 0 ? 'up' : d < 0 ? 'down' : 'muted'}">${d > 0 ? '+' : d < 0 ? '−' : '±'}${plain(Math.abs(d))}</span>`;
+  }
   // 长期目标：可直接编辑的表格（也可从 Excel 粘贴）
   let goalDraft = null;   // 编辑中的副本；null = 与已保存的一致
   function renderGoalSet() {
@@ -2002,16 +2009,18 @@
         </div>
         <div class="goalwrap geditwrap"><table class="list gedit"><thead>
           <tr><th class="gy"><input class="in" id="gYName" value="${esc(g.yearName || '年度')}" title="第一列的名称"></th>
-            ${g.cols.map((c, i) => `<th><div class="gch"><input class="in" data-gname="${i}" value="${esc(c.name)}"><button class="btn icon small ghost" data-gdelc="${i}" title="删除这一列">✕</button></div>${linkSel(c, i)}</th>`).join('')}
+            ${g.cols.map((c, i) => `<th><div class="gch"><input class="in" data-gname="${i}" value="${esc(c.name)}"><button class="btn icon small ghost" data-gdelc="${i}" title="删除这一列">✕</button></div>${linkSel(c, i)}</th>${c.link === 'nisaP' ? `<th class="gauto" title="比上一年增加了多少（自动计算，仅供参考，不保存）">比上年<small>自动计算</small></th>` : ''}`).join('')}
             <th class="gadd"><button class="btn small" id="gAddC" title="在右边加一列">＋ 列</button></th></tr></thead>
           <tbody>${g.rows.map((r, ri) => `<tr><td class="gy"><input class="in num" data-gy="${ri}" value="${r.y}" inputmode="numeric"></td>
-            ${r.v.map((v, ci) => `<td><input class="in num" data-gr="${ri}" data-gc="${ci}" value="${v === null ? '' : v}" inputmode="decimal"></td>`).join('')}
+            ${r.v.map((v, ci) => `<td><input class="in num" data-gr="${ri}" data-gc="${ci}" value="${v === null ? '' : v}" inputmode="decimal"></td>${g.cols[ci].link === 'nisaP' ? `<td class="gauto num" data-ginc="${ri}:${ci}">${goalIncText(g, ri, ci)}</td>` : ''}`).join('')}
             <td class="gadd"><button class="btn icon small ghost" data-gdelr="${ri}" title="删除这一年">✕</button></td></tr>`).join('')}
           </tbody></table></div>
         <div class="row" style="margin-top:8px"><button class="btn small" id="gAddR">＋ 添加下一年</button><span class="grow"></span><button class="btn danger small" id="gDel">删除整张目标表</button></div>
         ${pasteBox(false)}`;
       const w = () => (goalDraft = goalDraft || JSON.parse(JSON.stringify(saved)));
+      const refreshInc = () => { const gg = goalDraft || saved; card.querySelectorAll('[data-ginc]').forEach((td) => { const [ri, ci] = td.dataset.ginc.split(':').map(Number); td.innerHTML = goalIncText(gg, ri, ci); }); };
       const mark = () => {   // 标记为已修改，但不重绘（保持输入焦点）
+        refreshInc();
         if (card.querySelector('#gSave').disabled) {
           card.querySelector('#gSave').disabled = false; card.querySelector('#gCancel').disabled = false;
           card.querySelector('.cardhead h2').insertAdjacentHTML('beforeend', ' <span class="tag tin">有未保存的修改</span>');
@@ -2039,7 +2048,7 @@
         w().rows[+inp.dataset.gy].y = y; mark();
       }));
       card.querySelectorAll('[data-gname]').forEach((inp) => inp.addEventListener('change', () => { w().cols[+inp.dataset.gname].name = inp.value.trim() || `列${+inp.dataset.gname + 2}`; mark(); }));
-      card.querySelectorAll('[data-glink]').forEach((x) => x.addEventListener('change', () => { w().cols[+x.dataset.glink].link = x.value; mark(); }));
+      card.querySelectorAll('[data-glink]').forEach((x) => x.addEventListener('change', () => { w().cols[+x.dataset.glink].link = x.value; renderGoalSet(); }));
       $('#gYName').addEventListener('change', (e) => { w().yearName = e.target.value.trim() || '年度'; mark(); });
       $('#gUnit').onchange = (e) => { w().unit = +e.target.value; mark(); };
       $('#gAt').onchange = (e) => { w().at = e.target.value; mark(); };

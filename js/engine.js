@@ -22,6 +22,48 @@
     ov_remain: '今月残り', ov_mizuho: 'Mizuho貯金残高', ov_nisaP: 'NISA元金', ov_nisaV: 'NISA運用資産', ov_hu: '胡 (711) 残高',
   };
   const OVERRIDES = ['ov_remain', 'ov_mizuho', 'ov_nisaP', 'ov_nisaV', 'ov_hu'];
+  const BAL_OV = { remain: 'ov_remain', mizuhoBal: 'ov_mizuho', nisaP: 'ov_nisaP', nisaV: 'ov_nisaV', huBal: 'ov_hu' };
+
+  // ---- 计算行的公式（可在设置 settings.formulas 中修改）----
+  // 每一项：'+键' 加 / '-键' 减；'prev:键' = 上个月该行的值；'*methods' = 所有支付方式合计之和
+  const DEFAULT_FORMULAS = {
+    prevRemain: ['+prev:remain'],
+    base: ['+age', '+edu', '+duty', '+skill', '+base_other'],
+    gross: ['+base', '+overtime', '+adjust_in', '+bonus', '+perf'],
+    takehome: ['+gross', '-tax', '-social', '-union', '+commute'],
+    spend: ['+*methods'],
+    remain: ['+prevRemain', '+takehome', '-spend', '-mizuho', '-nisa_t', '-nisa_g'],
+    mizuhoBal: ['+prev:mizuhoBal', '+mizuho', '+mizuho_in'],
+    nisaP: ['+prev:nisaP', '+nisa_t', '+nisa_g', '+nisa_adj'],
+    nisaV: ['+prev:nisaV', '+prev:profit', '+nisa_t', '+nisa_g', '+nisa_adj'],
+    total: ['+remain', '+mizuhoBal', '+nisaP'],
+    delta: ['+total', '-prev:total'],
+    huBal: ['+prev:huBal', '+m:hu'],
+  };
+  function formulasOf(s) {
+    const out = {}; const cus = (s && s.formulas) || {};
+    for (const k in DEFAULT_FORMULAS) out[k] = Array.isArray(cus[k]) ? cus[k] : DEFAULT_FORMULAS[k];
+    return out;
+  }
+  function parseTerm(t) {
+    const sign = t[0] === '-' ? -1 : 1; let key = t.replace(/^[+-]/, ''); let prev = false;
+    if (key.startsWith('prev:')) { prev = true; key = key.slice(5); }
+    return { sign, key, prev };
+  }
+  // 公式 key 使用 terms 后，是否会形成循环引用（同一个月内互相依赖）；返回循环路径或 null
+  function formulaCycle(s, key, terms) {
+    const F = formulasOf(s); F[key] = terms;
+    const seen = new Set();
+    const walk = (k, path) => {
+      if (path.includes(k)) return [...path, k];
+      if (!F[k] || seen.has(k)) return null;
+      seen.add(k);
+      for (const t of F[k]) { const p = parseTerm(t); if (p.prev) continue; const c = walk(p.key, [...path, k]); if (c) return c; }
+      return null;
+    };
+    for (const t of terms) { const p = parseTerm(t); if (p.prev) continue; const c = walk(p.key, [key]); if (c) return c; }
+    return null;
+  }
 
   // ---- 默认分类与支付方式 ----
   const DEFAULT_CATS = [
@@ -125,10 +167,6 @@
     const r = {};
     // 计算格也可以手动填写：'ov:<计算键>' 有数值时覆盖公式（后面依赖它的合计也跟着用这个值）
     const o = (key, calc) => (has(v, `ov:${key}`) ? v[`ov:${key}`] : calc);
-    r.prevRemain = o('prevRemain', prev.remain);
-    r.base = o('base', g('age') + g('edu') + g('duty') + g('skill') + g('base_other'));
-    r.gross = o('gross', r.base + g('overtime') + g('adjust_in') + g('bonus') + g('perf'));
-    r.takehome = o('takehome', r.gross - g('tax') - g('social') - g('union') + g('commute'));
 
     // 支付方式 → 项目 → 分类（金额只挂在项目上；分类合计 = 其下所有项目 + 卡的余额）
     const direct = {}; const byCat = {};
@@ -156,25 +194,32 @@
     const tot = (nd) => (r[`c:${nd.id}`] = o(`c:${nd.id}`, (direct[nd.id] || 0) + nd.children.reduce((a, c) => a + tot(c), 0)));
     roots.forEach(tot);
     r.byCat = byCat;
-    r.spend = o('spend', spend);
+    r['*methods'] = spend;
     r.saving = g('mizuho') + g('nisa_t') + g('nisa_g');
+    r.nisaAdj = -(n(r['m:jcb']) + n(r['m:hu']));   // JCB / 胡 的立替回收 → NISA（与 Excel 相同）
 
-    r.remain = has(v, 'ov_remain') ? v.ov_remain : r.prevRemain + r.takehome - r.spend - r.saving;
-    r.mizuhoBal = has(v, 'ov_mizuho') ? v.ov_mizuho : prev.mizuhoBal + g('mizuho') + g('mizuho_in');
-
-    // JCB / 胡 的立替回收 → NISA（与 Excel 相同）
-    r.nisaAdj = -(n(r['m:jcb']) + n(r['m:hu']));
-    const adj = has(v, 'nisa_adj') ? v.nisa_adj : r.nisaAdj;
-    const contrib = g('nisa_t') + g('nisa_g') + adj;
-    r.nisaP = has(v, 'ov_nisaP') ? v.ov_nisaP : prev.nisaP + contrib;
-    r.nisaV = has(v, 'ov_nisaV') ? v.ov_nisaV : prev.nisaV + prev.profit + contrib;
-    r.profitCalc = r.nisaV * n(s.monthlyReturn);
+    // 按公式计算各行（顺序由依赖关系自动决定；循环引用的项按 0 计并记在 r.cycle）
+    const F = formulasOf(s), state = {};
+    const get = (key) => {
+      if (state[key] === 2) return r[key];
+      if (F[key]) {
+        if (state[key] === 1) { r.cycle = key; return 0; }
+        state[key] = 1;
+        let x;
+        if (BAL_OV[key] && has(v, BAL_OV[key])) x = v[BAL_OV[key]];
+        else if (has(v, `ov:${key}`)) x = v[`ov:${key}`];
+        else x = F[key].reduce((a, t) => { const p = parseTerm(t); return a + p.sign * (p.prev ? n(prev[p.key]) : get(p.key)); }, 0);
+        r[key] = x; state[key] = 2; return x;
+      }
+      if (key === 'nisa_adj') return has(v, 'nisa_adj') ? v.nisa_adj : r.nisaAdj;
+      if (key === 'profit') { if (!('profitCalc' in r)) r.profitCalc = get('nisaV') * n(s.monthlyReturn); return has(v, 'profit') ? v.profit : r.profitCalc; }
+      if (key in r) return n(r[key]);
+      return g(key);
+    };
+    Object.keys(F).forEach(get);
+    r.profitCalc = get('nisaV') * n(s.monthlyReturn);
     r.profit = has(v, 'profit') ? v.profit : r.profitCalc;
-
-    r.huBal = has(v, 'ov_hu') ? v.ov_hu : prev.huBal + n(r['m:hu']);
-    r.total = o('total', r.remain + r.mizuhoBal + r.nisaP);
     r.totalValue = r.remain + r.mizuhoBal + r.nisaV;
-    r.delta = o('delta', r.total - prev.total);
     return r;
   }
 
@@ -329,7 +374,7 @@
       targets: { remain: 1000000, mizuho: 1000000, nisaV: 2800000 }, cats: clone(DEFAULT_CATS), methods: clone(DEFAULT_METHODS) };
   }
 
-  const api = { INPUTS, OVERRIDES, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop, catFlat, catNode, catDesc, firstLeaf, catPath, itemOf,
+  const api = { INPUTS, OVERRIDES, DEFAULT_FORMULAS, formulasOf, parseTerm, formulaCycle, DEFAULT_CATS, DEFAULT_METHODS, computeAll, computeMonth, buildLayout, catTree, leafCats, catTop, catFlat, catNode, catDesc, firstLeaf, catPath, itemOf,
     migrate, defaultSettings, ymAdd, ymRange, fiscalYear };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

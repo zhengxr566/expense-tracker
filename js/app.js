@@ -106,6 +106,7 @@
     const w = $('.tbl-wrap'); if (!w || isNarrow()) return;
     const top = w.getBoundingClientRect().top + window.scrollY;
     w.style.maxHeight = Math.max(320, window.innerHeight - top - 16) + 'px';
+    const pr = $('#props'); if (pr) pr.style.maxHeight = w.style.maxHeight;
   }
   window.addEventListener('resize', () => { if (view.tab === 'table') fitTable(); });
 
@@ -353,11 +354,13 @@
         <span class="seg" style="margin-left:8px"><button id="expAll">全部展开</button><button id="colAll">全部折叠</button></span>
         <label class="chk"><input type="checkbox" id="hideEmpty" ${ui.hideEmpty ? 'checked' : ''}> 隐藏空行</label>
         <span id="selInfo" class="muted small" style="margin-left:auto"></span>
+        <button class="btn small ${ui.props === false ? '' : 'on'}" id="propsBtn" title="显示 / 隐藏右侧属性栏">▤ 属性栏</button>
         <div class="help"><kbd>↑↓←→</kbd> 移动 · <kbd>Shift</kbd>+方向 多选 · 输入数字直接改 · <kbd>Enter</kbd>/<kbd>F2</kbd> 编辑 · <kbd>Del</kbd> 清除 · <kbd>Ctrl+C/V</kbd> 复制粘贴 · <kbd>Ctrl+Z</kbd> 撤销 · 双击/<kbd>Alt+Enter</kbd> 详情和备注 · 点击月份切换实绩/预测 · <span class="legend-swatch in"></span>输入 · <span class="legend-swatch calc"></span>自动计算（也可填写覆盖） · <span style="color:var(--ov)">●</span> 已手动覆盖（<kbd>Del</kbd> 恢复自动） · <i>斜体</i> 自动计算</div>
       </div>
-      <div class="tbl-wrap"><table class="sheet${(ui.labW || 260) < 200 ? ' narrowlab' : ''}" style="--labw:${ui.labW || 260}px">
+      <div class="tbl-area ${ui.props === false ? 'noprops' : ''}"><div class="tbl-wrap"><table class="sheet${(ui.labW || 260) < 200 ? ' narrowlab' : ''}" style="--labw:${ui.labW || 260}px">
         <thead><tr><th class="lab">项目<span class="colresize" title="拖动调整宽度 · 双击自动适应"></span></th>${head}<th class="yr">年度合计</th></tr></thead>
         <tbody>${body}</tbody></table></div>
+        <aside class="props" id="props"></aside></div>
       </div>
       ${monthCards(layout)}`;
     $('#undoBtn').onclick = undo; $('#redoBtn').onclick = redo;
@@ -396,6 +399,7 @@
       td.addEventListener('mousedown', (e) => { if (e.target.closest('input')) return; e.preventDefault(); selectCell(td, e.shiftKey); });
       td.addEventListener('dblclick', () => { if (td.dataset.k) openEditor(td); });
     });
+    $('#propsBtn').onclick = () => { ui.props = ui.props === false; saveUi(); render(); };
     paintSel();
     app.querySelectorAll('button[data-newitem]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, 'newitem:' + b.dataset.newitem); }));
     app.querySelectorAll('button.mng').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openManage(b, b.dataset.mng); }));
@@ -665,6 +669,195 @@
     const S = S_(); S.labels = { ...(S.labels || {}) };
     if (name) S.labels[key] = name; else delete S.labels[key];
   }
+  // ================================================================ 公式（显示与编辑）
+  function rowNames() {
+    const out = { '*methods': '全部支付方式的合计' };
+    E.buildLayout(S_()).forEach((r) => {
+      const k = r.i || r.c; if (!k) return;
+      let nm = (r.l || '').replace(/^→ /, '');
+      if (r.item) { const mm = methOf(r.method); nm = `${mm ? mm.name : ''} → ${nm}`; }
+      if (r.remOf) { const mm = methOf(r.remOf); nm = `${mm ? mm.name : ''} → 未分配`; }
+      out[k] = nm;
+    });
+    return out;
+  }
+  function termName(t, names) {
+    const p = E.parseTerm(t);
+    return (names[p.key] || '（已删除的行）') + (p.prev ? '（上月）' : '');
+  }
+  function formulaText(key, names) {
+    names = names || rowNames();
+    const F = E.formulasOf(S_())[key]; if (!F) return '';
+    if (!F.length) return '= 0';
+    return '= ' + F.map((t, i) => `${E.parseTerm(t).sign < 0 ? '− ' : i ? '+ ' : ''}${termName(t, names)}`).join(' ');
+  }
+  // 哪些计算行用到了 key（本月或上月）
+  function usedBy(key) {
+    const F = E.formulasOf(S_());
+    return Object.keys(F).filter((fk) => F[fk].some((t) => E.parseTerm(t).key === key));
+  }
+  // 公式编辑器：html + bind()；改动先在面板里排好，点「应用」才写入
+  function formulaEditor(key) {
+    const names = rowNames();
+    const L = E.buildLayout(S_());
+    let opts = '<option value="">＋ 添加一行…</option>', grp = '';
+    const addOpt = (k) => { opts += `<option value="${esc(k)}">${esc(names[k])}</option>`; };
+    opts += '<optgroup label="合计">'; addOpt('*methods'); opts += '</optgroup>';
+    L.forEach((r) => {
+      if (r.h) { if (grp) opts += '</optgroup>'; grp = r.hl || r.h; opts += `<optgroup label="${esc(grp)}">`; return; }
+      const k = r.i || r.c; if (k) addOpt(k);
+    });
+    if (grp) opts += '</optgroup>';
+    const custom = !!(S_().formulas || {})[key];
+    const html = `<div class="fx" id="fxList"></div>
+      <div class="fxadd"><select id="fxAdd" class="in">${opts}</select>
+        <label class="chk small"><input type="checkbox" id="fxPrev"> 用上个月的值</label></div>
+      <div class="hint err" id="fxErr" hidden></div>
+      <div class="row fxbtns"><button class="btn small" id="fxReset" ${custom ? '' : 'disabled'} title="恢复成最初的公式">恢复默认</button><span style="flex:1"></span>
+        <button class="btn small" id="fxUndo" disabled>放弃修改</button><button class="btn small primary" id="fxApply" disabled>应用</button></div>
+      <div class="hint">点 <b>+ / −</b> 切换加减，× 移除。改动对所有月份生效；手动填写过数值的格子仍以填写值为准。</div>`;
+    const orig = [...E.formulasOf(S_())[key]];
+    const st = { terms: [...orig] };
+    const showErr = (msg) => { const e = $('#fxErr'); e.textContent = msg; e.hidden = false; };
+    const draw = () => {
+      const box = $('#fxList'); if (!box) return;
+      box.innerHTML = st.terms.length ? st.terms.map((t, i) => {
+        const p = E.parseTerm(t);
+        return `<div class="fxrow"><button class="fxsign ${p.sign < 0 ? 'minus' : ''}" data-fxs="${i}" title="点击切换 加 / 减">${p.sign < 0 ? '−' : '+'}</button>
+          <span class="fxname" title="${esc(termName(t, names))}">${esc(termName(t, names))}</span><button class="fxdel" data-fxd="${i}" title="移除">×</button></div>`;
+      }).join('') : '<div class="muted small">（没有任何项，结果为 0）</div>';
+      box.querySelectorAll('[data-fxs]').forEach((b) => b.onclick = () => { const i = +b.dataset.fxs; const t = st.terms[i]; st.terms[i] = (t[0] === '-' ? '+' : '-') + t.slice(1); draw(); });
+      box.querySelectorAll('[data-fxd]').forEach((b) => b.onclick = () => { st.terms.splice(+b.dataset.fxd, 1); draw(); });
+      $('#fxErr').hidden = true;
+      const dirty = JSON.stringify(st.terms) !== JSON.stringify(orig);
+      $('#fxApply').disabled = !dirty; $('#fxUndo').disabled = !dirty;
+    };
+    const bind = () => {
+      draw();
+      $('#fxAdd').onchange = (e) => {
+        const k = e.target.value; e.target.value = ''; if (!k) return;
+        const prev = $('#fxPrev').checked && k !== '*methods';
+        if (k === key && !prev) { showErr('不能直接引用自己（可勾选「用上个月的值」）'); return; }
+        st.terms.push('+' + (prev ? 'prev:' : '') + k); $('#fxPrev').checked = false; draw();
+      };
+      $('#fxUndo').onclick = () => { st.terms = [...orig]; draw(); };
+      $('#fxReset').onclick = () => { st.terms = [...E.DEFAULT_FORMULAS[key]]; apply(); };
+      $('#fxApply').onclick = apply;
+    };
+    const apply = () => {
+      const cyc = E.formulaCycle(S_(), key, st.terms);
+      if (cyc) { showErr('会形成循环计算：' + cyc.map((k) => names[k] || k).join(' → ')); return; }
+      const S = S_(); S.formulas = { ...(S.formulas || {}) };
+      if (JSON.stringify(st.terms) === JSON.stringify(E.DEFAULT_FORMULAS[key])) delete S.formulas[key]; else S.formulas[key] = [...st.terms];
+      save('公式已更新', { undoable: true });
+    };
+    return { html, bind };
+  }
+
+  // ================================================================ 右侧属性栏（类似 PPT「设置格式」窗格）
+  ui.propSec = ui.propSec || {};
+  function openPropsSection(sec) {
+    closePop();
+    ui.props = true; ui.propSec[sec] = true; saveUi();
+    if (view.tab !== 'table') { view.tab = 'table'; }
+    render();
+    const d = document.querySelector(`#props details[data-sec="${sec}"]`); if (d) d.scrollIntoView({ block: 'nearest' });
+  }
+  function renderProps() {
+    const box = $('#props'); if (!box || ui.props === false) return;
+    const sec = (id, title, body) => `<details data-sec="${id}" ${ui.propSec[id] === false ? '' : 'open'}><summary>${title}</summary><div class="pbody">${body}</div></details>`;
+    const head = `<div class="phead"><b>属性</b><button class="btn icon small" id="propsClose" title="收起属性栏">×</button></div>`;
+    const f = sel && cellAt(sel.f.rk, sel.f.ym);
+    if (!f) {
+      box.innerHTML = head + '<div class="pempty">选中表格中的一个格子，<br>在这里查看和修改它的数值、备注和计算公式。</div>';
+      $('#propsClose').onclick = () => { ui.props = false; saveUi(); render(); };
+      return;
+    }
+    const ym = f.dataset.ym, k = f.dataset.k || '', m = data.months[ym], r = calc.res[ym];
+    const row = E.buildLayout(S_()).find((x) => 'r:' + (x.i || x.c || x.addRow || '') === sel.f.rk) || {};
+    const calcKey = f.dataset.calc || row.c || '';
+    const isCalc = !row.i;
+    const isSet = k && typeof m.v[k] === 'number';
+    const shown = parseFloat(f.dataset.raw);
+    const names = rowNames();
+    const nm = names[row.i || row.c] || row.l || '';
+    const cells = selCells();
+    let html = head + `<div class="ptitle">${esc(nm)}</div>
+      <div class="psub">${ymLabel(ym)} · <span class="pill ${m.status === 'forecast' ? 'forecast' : 'actual'}">${m.status === 'forecast' ? '预测' : '实绩'}</span> · ${isCalc ? '<span class="tag calc">计算</span>' : '<span class="tag in">输入</span>'}${isSet && isCalc ? ' <span class="tag ov">已手动覆盖</span>' : ''}</div>`;
+    if (cells.length > 1) {
+      const nums = cells.map((td) => parseFloat(td.dataset.raw)).filter((x) => isFinite(x));
+      const sum = nums.reduce((a, b) => a + b, 0);
+      html += `<div class="pmulti">已选 ${cells.length} 格 · 合计 <b>${plain(sum)}</b> · 平均 ${plain(Math.round(sum / (nums.length || 1)))}</div>`;
+    }
+    // 数值
+    let val = '';
+    if (k) {
+      const ph = isFinite(shown) ? plain(shown) : '';
+      val = `<label>${k.startsWith('ov_') ? '实际余额' : isCalc ? '数值（填写后覆盖公式）' : '金额（円）'}</label>
+        <input type="text" inputmode="decimal" class="in big" id="prVal" value="${isSet ? m.v[k] : ''}" placeholder="${isCalc || row.auto ? '自动 ' + ph : '0'}" autocomplete="off">
+        <div class="hint">${isCalc || row.auto ? `${isSet ? '当前为手动填写的值。' : `当前计算值 ${yen(isFinite(shown) ? shown : 0)}。`}留空 = 自动计算。` : '可输入算式，如 12000+3480。'}按 Enter 保存。</div>
+        ${isSet && (isCalc || row.auto) ? '<button class="btn small" id="prAuto">恢复自动计算</button>' : ''}`;
+    } else {
+      val = `<div class="pval">${yen(isFinite(shown) ? shown : 0)}</div><div class="hint">由合计减去各项目自动得出，请修改合计或项目。</div>`;
+    }
+    html += sec('val', '数值', val);
+    // 计算公式 / 来源
+    let fx = '', fxe = null;
+    if (calcKey && E.DEFAULT_FORMULAS[calcKey]) { fxe = formulaEditor(calcKey); fx = `<div class="fxline">${esc(nm)} ${esc(formulaText(calcKey, names))}</div>` + fxe.html; }
+    else if (calcKey.startsWith('c:')) {
+      const id = calcKey.slice(2); const its = catItems(id);
+      fx = `<div class="fxline">= 归入「${esc(catName(id))}」及其下级的项目之和</div>
+        <div class="plist">${its.map(({ m: mm, it }) => `<div>${esc(mm.name)} → ${esc(it.name)}<span class="num">${plain(m.v[`a:${mm.id}:${it.id}`] || 0)}</span></div>`).join('') || '<div class="muted">（还没有项目）</div>'}</div>
+        <div class="hint">各卡账单中未分配的余额也会计入它的「其余」分类。</div>
+        <button class="btn small" data-prm="cat:${esc(id)}">修改分类 / 归类…</button>`;
+    } else if (calcKey.startsWith('m:')) {
+      fx = `<div class="fxline">= 这个支付方式下各项目之和</div><button class="btn small" data-prm="method:${esc(row.method)}">管理支付方式…</button>`;
+    } else if (calcKey.startsWith('rem:')) {
+      fx = `<div class="fxline">= 账单合计 − 各项目，计入「${esc(catName(row.cat))}」</div><button class="btn small" data-prm="method:${esc(row.remOf)}">修改其余归入的分类…</button>`;
+    } else {
+      const ub = usedBy(row.i);
+      fx = `<div class="fxline">输入值${row.auto ? `（留空时自动：${esc(row.hint || '')}）` : ''}</div>`;
+      if (row.item) { const it = E.itemOf(S_(), row.method, row.item); fx += `<div class="hint">计入分类：<span class="catbadge">${esc(E.catPath(S_().cats, it ? it.cat : '').map((x) => x.name).join(' › ') || '—')}</span></div><button class="btn small" data-prm="item:${esc(row.method)}:${esc(row.item)}">修改项目 / 归类…</button>`; }
+      if (ub.length) fx += `<div class="hint">被这些计算使用：${ub.map((x) => esc(names[x] || x)).join('、')}</div>`;
+    }
+    html += sec('fx', isCalc && (E.DEFAULT_FORMULAS[calcKey]) ? '计算公式' : '数据来源', fx);
+    // 备注
+    if (k) html += sec('note', '备注', `<textarea id="prNote" class="in" rows="3" placeholder="例：仙台现地调查4万">${esc(m.notes[k] || '')}</textarea><div class="hint">离开输入框时自动保存。</div>`);
+    // 月份
+    html += sec('month', '月份', `<div>${ymLabel(ym)} 当前为 <b>${m.status === 'forecast' ? '预测' : '实绩'}</b></div>
+      ${m.plan && k && typeof m.plan[k] === 'number' ? `<div class="hint">预测时的计划值：${yen(m.plan[k])}</div>` : ''}
+      <button class="btn small" id="prStatus">${m.status === 'forecast' ? '转为实绩' : '转回预测'}</button>`);
+    // 行
+    const spec = manageSpec(row);
+    html += sec('row', '这一行', `<div>${esc(row.l || nm)}</div>${spec ? `<button class="btn small" data-prm="${esc(spec)}">改名 / 移动 / 删除…</button>` : ''}`);
+    box.innerHTML = html;
+
+    // 绑定
+    $('#propsClose').onclick = () => { ui.props = false; saveUi(); render(); };
+    box.querySelectorAll('details[data-sec]').forEach((d) => d.addEventListener('toggle', () => { ui.propSec[d.dataset.sec] = d.open; saveUi(); }));
+    const vi = $('#prVal');
+    if (vi) {
+      const commit = () => {
+        const v = parseNum(vi.value);
+        if (Number.isNaN(v)) { vi.style.borderColor = 'var(--neg)'; toast('无法识别的数字或算式'); return; }
+        if (v === (isSet ? m.v[k] : null)) return;
+        writeCells([{ ym, k, v }], v === null ? '已恢复自动' : '已保存');
+      };
+      vi.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { vi.value = isSet ? m.v[k] : ''; vi.blur(); } });
+      vi.addEventListener('change', commit);
+    }
+    if ($('#prAuto')) $('#prAuto').onclick = () => writeCells([{ ym, k, v: null }], '已恢复自动');
+    const ni = $('#prNote');
+    if (ni) ni.addEventListener('change', () => {
+      const t = ni.value.trim();
+      if (t) m.notes[k] = t; else delete m.notes[k];
+      save('备注已保存');
+    });
+    $('#prStatus').onclick = () => toggleStatus(ym);
+    box.querySelectorAll('[data-prm]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); openManage(b, b.dataset.prm); });
+    if (fxe) fxe.bind();
+  }
+
   function openManage(anchor, spec) {
     const [type, ...rest] = spec.split(':');
     const S = S_();
@@ -825,6 +1018,10 @@
     const autoInfo = isBal ? `${isSet ? '已手动填写' : `计算值：${yen(calc.res[ym][calcKey])}`}。填写实际余额后，以后各月从该值继续计算；留空 = 按公式计算。`
       : isOv ? `${isSet ? '已手动填写，覆盖了公式' : `当前计算值：${yen(calc.res[ym][calcKey])}`}。填写后用这个数代替公式（依赖它的合计也跟着变）；留空 = 恢复自动计算。`
       : row.auto ? `留空 = 自动（${row.hint}），当前 ${yen(calc.res[ym][row.auto])}` : '';
+    // 计算行：显示公式（在右侧属性栏修改）
+    let fxInfo = '';
+    if (calcKey && E.DEFAULT_FORMULAS[calcKey]) fxInfo = `<div class="fxline">${esc(formulaText(calcKey))} <button class="link" id="pFx">修改公式</button></div>`;
+    else if (calcKey && calcKey.startsWith('c:')) fxInfo = `<div class="fxline">= 归入这个分类的项目之和 <button class="link" id="pFx">查看</button></div>`;
     // 分配行：显示所属分类
     let catInfo = '';
     if (k.startsWith('a:')) {
@@ -838,7 +1035,7 @@
       <h4>${esc(label.replace(/^→ /, ''))}</h4>
       <div class="sub">${ymLabel(ym)} · <span class="pill ${m.status === 'forecast' ? 'forecast' : 'actual'}">${m.status === 'forecast' ? '预测' : '实绩'}</span>
         ${m.plan && typeof m.plan[k] === 'number' ? ` · 计划 ${yen(m.plan[k])}` : ''}</div>
-      ${catInfo}
+      ${catInfo}${fxInfo}
       <label>${isBal ? '实际余额' : isOv ? '金额（覆盖计算值）' : '金额（円）'}${prevV !== null ? ` <button class="link" id="pPrev" title="使用上个月的数值">上月 ${plain(prevV)} ↵</button>` : ''}</label>
       <input type="text" inputmode="decimal" class="big" id="pVal" value="${cur === '' ? '' : cur}" placeholder="${row.auto || isOv ? '自动' : '0'}" autocomplete="off">
       <div class="hint">可输入算式，如 <code>12000+3480</code>。${autoInfo}</div>
@@ -860,6 +1057,7 @@
       else if (r.top < 8) window.scrollBy(0, r.top - 8);
     }
     positionPop();
+    if ($('#pFx')) $('#pFx').onclick = (e) => { e.preventDefault(); const p0 = posOf(td); sel = { a: p0, f: p0 }; openPropsSection('fx'); };
     const inp = $('#pVal'); inp.focus({ preventScroll: true }); inp.select();
 
     const parse = () => parseNum(inp.value);
@@ -938,6 +1136,7 @@
       const nums = cells.map((td) => parseFloat(td.dataset.raw)).filter((x) => isFinite(x));
       info.innerHTML = cells.length > 1 ? `已选 ${cells.length} 格 · 合计 <b class="num">${plain(nums.reduce((a, b) => a + b, 0))}</b>` : '';
     }
+    renderProps();
   }
   function selectCell(td, extend) {
     if (inlineEd) commitInline();

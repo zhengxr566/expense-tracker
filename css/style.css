@@ -609,3 +609,27 @@ body.filling, body.filling * { cursor: crosshair !important; user-select: none; 
 .gpaste { margin-top: 14px; }
 .gpaste summary { cursor: pointer; color: var(--accent); font-size: 13px; }
 .gpaste textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }
+
+/* 概览：长期目标 + 支出分类 并排 */
+.dashpair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-top: 16px; align-items: start; }
+.dashpair > .card { margin: 0; min-width: 0; }
+@media (max-width: 1100px) { .dashpair { grid-template-columns: minmax(0, 1fr); } }
+.goalcard .gnote { margin: -2px 0 8px; }
+.goalcard .gref { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; cursor: pointer; }
+.goalcard .goalwrap { max-height: 520px; }
+.goaltbl td, .goaltbl th { padding-left: 8px; padding-right: 8px; }
+/* 设置页：可编辑的目标表 */
+.geditwrap { max-height: 520px; }
+.gedit th, .gedit td { padding: 3px 4px; vertical-align: top; }
+.gedit .in { width: 100%; min-width: 72px; padding: 4px 6px; font-size: 13px; }
+.gedit .in.num { text-align: right; font-variant-numeric: tabular-nums; }
+.gedit .in.bad { border-color: var(--neg); }
+.gedit td.gy .in, .gedit th.gy .in { min-width: 64px; width: 72px; font-weight: 600; }
+.gedit .gch { display: flex; gap: 2px; margin-bottom: 3px; }
+.gedit .gch .in { font-weight: 600; }
+.gedit .gl-link { font-size: 11.5px; color: var(--accent); }
+.gedit th.gadd, .gedit td.gadd { width: 1%; white-space: nowrap; vertical-align: middle; }
+.gedit tbody tr:hover td { background: var(--surface-2); }
+.btn.ghost { background: none; border-color: transparent; color: var(--text-3); }
+.btn.ghost:hover { color: var(--neg); background: var(--surface-2); }
+.grow { flex: 1; }

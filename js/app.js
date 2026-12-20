@@ -84,7 +84,7 @@
   // ---------------------------------------------------------------- tabs
   document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { view.tab = b.dataset.tab; render(); window.scrollTo(0, 0); }));
   document.querySelectorAll('[data-qa]').forEach((b) => b.addEventListener('click', () => openQuickAdd()));
-  document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) { view.tab = g.dataset.go; render(); window.scrollTo(0, 0); } });
+  document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) { view.tab = g.dataset.go; render(); window.scrollTo(0, 0); const t = g.dataset.scroll && document.getElementById(g.dataset.scroll); if (t) t.scrollIntoView({ block: 'start' }); } });
   const isNarrow = () => window.matchMedia('(max-width: 700px)').matches;
   const pageHead = (title, sub, actions = '') => `<div class="pagehead"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
 
@@ -227,8 +227,10 @@
           <div class="chart-legend"><span><i class="sw box" style="background:var(--series-1)"></i>${esc(lbl('takehome', 'IBS 手取り'))}</span><span><i class="sw box" style="background:var(--series-2)"></i>${esc(lbl('spend', '支出合計'))}</span><span><i class="sw box" style="background:repeating-linear-gradient(45deg,var(--text-3) 0 2px,transparent 2px 5px)"></i>预测</span></div>
           <div id="chFlow"></div></div>
       </div>
-      ${goalCardHtml(cur)}
-      <div class="card" style="margin-top:16px" id="catCard"></div>
+      <div class="grid dashpair">
+        ${goalCardHtml(cur)}
+        <div class="card" id="catCard"></div>
+      </div>
       <div class="card" style="margin-top:16px"><h3>年度汇总（4月〜3月）</h3>
         <div style="overflow-x:auto"><table class="list"><thead><tr><th>年度</th><th>区分</th><th class="num">手取り${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">支出${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">貯蓄・投資${ui.dashAvg ? '（月平均）' : ''}</th><th class="num">年度末 SUM</th><th class="num">年度末 NISA運用資産</th></tr></thead>
         <tbody>${fyRows}</tbody></table></div>
@@ -251,6 +253,7 @@
     drawCat();
     const gn = app.querySelector('.goaltbl tr.gnow'), gw = app.querySelector('.goalwrap');
     if (gn && gw) gw.scrollTop = Math.max(0, gn.offsetTop - 60);
+    if ($('#goalAll')) $('#goalAll').onchange = (e) => { ui.goalAll = e.target.checked; saveUi(); render(); };
     app.querySelectorAll('[data-avg]').forEach((b) => b.onclick = () => { ui.dashAvg = b.dataset.avg === '1'; saveUi(); render(); });
 
     const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -273,14 +276,16 @@
 
   function goalCardHtml(cur) {
     const g = data.settings.goals;
-    if (!g || !g.rows || !g.rows.length) return `<div class="card goalcard" style="margin-top:16px"><div class="cardhead"><h3>长期目标</h3><button class="btn small" data-go="data">添加年度目标 →</button></div>
+    if (!g || !g.rows || !g.rows.length) return `<div class="card goalcard"><div class="cardhead"><h3>长期目标</h3><button class="btn small" data-go="data" data-scroll="goalSet">添加年度目标 →</button></div>
       <p class="small muted">在「数据与设置 → 长期目标」粘贴 Excel 里的年度目标表，这里会逐年对比实绩和预测。</p></div>`;
     const u = g.unit, uName = (GOAL_UNITS.find((x) => x[0] === u) || [0, ''])[1];
     const f = (v) => (v === null || v === undefined ? '' : plain(Math.round(v * 10) / 10));
     const curY = goalYearOf(g, cur);
+    const refN = g.cols.filter((c) => !c.link).length;
+    const show = g.cols.map((c, i) => [c, i]).filter(([c]) => c.link || ui.goalAll);
     const body = g.rows.map((row) => {
       const ym = goalYm(g, row.y), res = calc.res[ym];
-      const tds = g.cols.map((c, i) => {
+      const tds = show.map(([c, i]) => {
         const t = row.v[i];
         if (!c.link) return `<td class="num muted">${f(t)}</td>`;
         if (t === null) return '<td></td>';
@@ -291,8 +296,9 @@
       }).join('');
       return `<tr class="${row.y === curY ? 'gnow' : ''}"><td>${row.y}</td>${tds}</tr>`;
     }).join('');
-    return `<div class="card goalcard" style="margin-top:16px"><div class="cardhead"><h3>长期目标 <span class="muted small">（单位：${uName} · 对比${g.at === 'cy' ? '每年 12 月' : '年度末 3 月'}的余额；绿色 = 达到目标，红色 = 未达到）</span></h3><button class="btn small" data-go="data">编辑</button></div>
-      <div class="goalwrap"><table class="list goaltbl"><thead><tr><th>${esc(g.yearName || '年度')}</th>${g.cols.map((c) => `<th class="num">${esc(c.name)}${c.link ? `<small>↔ ${esc((GOAL_LINKS().find((x) => x[0] === c.link) || ['', ''])[1])}</small>` : ''}</th>`).join('')}</tr></thead>
+    return `<div class="card goalcard"><div class="cardhead"><h3>长期目标</h3><span class="row">${refN ? `<label class="small muted gref"><input type="checkbox" id="goalAll" ${ui.goalAll ? 'checked' : ''}> 参考列（${refN}）</label>` : ''}<button class="btn small" data-go="data" data-scroll="goalSet">编辑</button></span></div>
+      <p class="small muted gnote">单位：${uName} · 对比${g.at === 'cy' ? '每年 12 月' : '年度末 3 月'}的余额 · <span class="up">绿</span> = 达到目标，<span class="down">红</span> = 未达到</p>
+      <div class="goalwrap"><table class="list goaltbl"><thead><tr><th>${esc(g.yearName || '年度')}</th>${show.map(([c]) => `<th class="num">${esc(c.name)}${c.link ? `<small>↔ ${esc((GOAL_LINKS().find((x) => x[0] === c.link) || ['', ''])[1])}</small>` : ''}</th>`).join('')}</tr></thead>
       <tbody>${body}</tbody></table></div></div>`;
   }
   function catBars(fy, avg) {
@@ -1960,48 +1966,102 @@
 
   // ---------------------------------------------------------------- 分类与支付方式的编辑
   const newId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  // 长期目标：粘贴 Excel 表格 → 选择每列对比的项目
-  function renderGoalSet(draft) {
+  // 长期目标：可直接编辑的表格（也可从 Excel 粘贴）
+  let goalDraft = null;   // 编辑中的副本；null = 与已保存的一致
+  function renderGoalSet() {
     const card = $('#goalSet'); if (!card) return;
-    const g = draft || data.settings.goals;
-    const pasteBox = (open) => `<details class="gpaste" ${open ? 'open' : ''}><summary>${g ? '重新粘贴（替换现在的目标表）' : '粘贴目标表'}</summary>
+    const saved = data.settings.goals;
+    const g = goalDraft || saved;
+    const dirty = !!goalDraft;
+    const pasteBox = (open) => `<details class="gpaste" ${open ? 'open' : ''}><summary>${g ? '从 Excel 重新粘贴（替换整张表）' : '从 Excel 粘贴目标表'}</summary>
       <p class="small muted">在 Excel 里选中整张表（第一行是列名，第一列是年份），复制后粘贴到下面。</p>
-      <textarea id="gIn" class="in" rows="6" placeholder="年度	貯金	元金	JPY
-2026	50	150	150
-2027	100	400	415"></textarea>
+      <textarea id="gIn" class="in" rows="6" placeholder="年度\t貯金\t元金\tJPY\n2026\t50\t150\t150\n2027\t100\t400\t415"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn primary" id="gParse">读取表格</button></div></details>`;
     if (!g) {
-      card.innerHTML = `<h2>长期目标</h2><p class="muted small">按年份设定目标金额（例如每年年末的貯金、NISA元金、運用資産），概览页会逐年对比实绩和预测。</p>${pasteBox(true)}`;
+      card.innerHTML = `<h2>长期目标</h2><p class="muted small">按年份设定目标金额（例如每年的貯金、NISA元金、運用資産），概览页会逐年对比实绩和预测。</p>
+        <div class="row"><button class="btn" id="gNew">新建空白目标表</button></div>${pasteBox(true)}`;
+      $('#gNew').onclick = () => {
+        const y0 = E.fiscalYear(thisYm);
+        goalDraft = { unit: 10000, at: 'fy', yearName: '年度', cols: [{ name: '貯金', link: 'mizuhoBal' }, { name: 'NISA元金', link: 'nisaP' }, { name: 'NISA運用資産', link: 'nisaV' }],
+          rows: Array.from({ length: 5 }, (_, i) => ({ y: y0 + i, v: [null, null, null] })) };
+        renderGoalSet();
+      };
     } else {
-      const sample = g.rows.slice(0, 4);
-      card.innerHTML = `<h2>长期目标 ${draft ? '<span class="tag tin">未保存</span>' : ''}</h2>
-        <p class="muted small">共 ${g.rows.length} 年（${g.rows[0].y}〜${g.rows[g.rows.length - 1].y}）、${g.cols.length} 列。为每列选择要对比的项目；「不对比」的列只在概览里作为参考显示（例如年龄、大额支出）。</p>
+      const linkSel = (c, i) => `<select class="in gl-link" data-glink="${i}" title="和哪个余额对比">${GOAL_LINKS().map(([k, n]) => `<option value="${k}" ${k === c.link ? 'selected' : ''}>${esc(k ? '↔ ' + n : n)}</option>`).join('')}</select>`;
+      card.innerHTML = `<div class="cardhead"><h2 style="margin:0">长期目标 ${dirty ? '<span class="tag tin">有未保存的修改</span>' : ''}</h2>
+          <div class="row"><button class="btn primary" id="gSave" ${dirty ? '' : 'disabled'}>保存</button><button class="btn" id="gCancel" ${dirty ? '' : 'disabled'}>放弃修改</button></div></div>
+        <p class="muted small">直接点格子修改数字（可输入算式，如 150+250）；Enter 移到下一行。列名和「对比项目」在表头里改。「不对比」的列只作为参考显示（例如年龄、大额支出）。</p>
         <div class="form-grid" style="margin-bottom:10px">
-          <div><label for="gUnit">表格里的金额单位</label><select id="gUnit" class="in">${GOAL_UNITS.map(([v, n]) => `<option value="${v}" ${v === g.unit ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <div><label for="gUnit">金额单位</label><select id="gUnit" class="in">${GOAL_UNITS.map(([v, n]) => `<option value="${v}" ${v === g.unit ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
           <div><label for="gAt">年份对应的时点</label><select id="gAt" class="in"><option value="fy" ${g.at !== 'cy' ? 'selected' : ''}>年度末（次年 3 月）</option><option value="cy" ${g.at === 'cy' ? 'selected' : ''}>当年 12 月</option></select></div>
         </div>
-        <table class="list gcols"><thead><tr><th>列名</th><th>对比的项目</th><th class="num">前几年的值</th></tr></thead><tbody>
-        ${g.cols.map((c, i) => `<tr><td><input class="in" data-gname="${i}" value="${esc(c.name)}"></td>
-          <td><select class="in" data-glink="${i}">${GOAL_LINKS().map(([k, n]) => `<option value="${k}" ${k === c.link ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
-          <td class="num muted small">${sample.map((r) => (r.v[i] === null ? '—' : plain(r.v[i]))).join(' · ')}</td></tr>`).join('')}
-        </tbody></table>
-        <div class="row" style="margin-top:12px"><button class="btn primary" id="gSave">保存目标</button>${draft ? '<button class="btn" id="gCancel">取消</button>' : '<button class="btn danger" id="gDel">删除目标表</button>'}</div>
+        <div class="goalwrap geditwrap"><table class="list gedit"><thead>
+          <tr><th class="gy"><input class="in" id="gYName" value="${esc(g.yearName || '年度')}" title="第一列的名称"></th>
+            ${g.cols.map((c, i) => `<th><div class="gch"><input class="in" data-gname="${i}" value="${esc(c.name)}"><button class="btn icon small ghost" data-gdelc="${i}" title="删除这一列">✕</button></div>${linkSel(c, i)}</th>`).join('')}
+            <th class="gadd"><button class="btn small" id="gAddC" title="在右边加一列">＋ 列</button></th></tr></thead>
+          <tbody>${g.rows.map((r, ri) => `<tr><td class="gy"><input class="in num" data-gy="${ri}" value="${r.y}" inputmode="numeric"></td>
+            ${r.v.map((v, ci) => `<td><input class="in num" data-gr="${ri}" data-gc="${ci}" value="${v === null ? '' : v}" inputmode="decimal"></td>`).join('')}
+            <td class="gadd"><button class="btn icon small ghost" data-gdelr="${ri}" title="删除这一年">✕</button></td></tr>`).join('')}
+          </tbody></table></div>
+        <div class="row" style="margin-top:8px"><button class="btn small" id="gAddR">＋ 添加下一年</button><span class="grow"></span><button class="btn danger small" id="gDel">删除整张目标表</button></div>
         ${pasteBox(false)}`;
-      const read = () => {
-        const out = JSON.parse(JSON.stringify(g));
-        out.unit = +$('#gUnit').value; out.at = $('#gAt').value;
-        card.querySelectorAll('[data-gname]').forEach((x) => { out.cols[+x.dataset.gname].name = x.value.trim() || out.cols[+x.dataset.gname].name; });
-        card.querySelectorAll('[data-glink]').forEach((x) => { out.cols[+x.dataset.glink].link = x.value; });
-        return out;
+      const w = () => (goalDraft = goalDraft || JSON.parse(JSON.stringify(saved)));
+      const mark = () => {   // 标记为已修改，但不重绘（保持输入焦点）
+        if (card.querySelector('#gSave').disabled) {
+          card.querySelector('#gSave').disabled = false; card.querySelector('#gCancel').disabled = false;
+          card.querySelector('.cardhead h2').insertAdjacentHTML('beforeend', ' <span class="tag tin">有未保存的修改</span>');
+        }
       };
-      $('#gSave').onclick = () => { data.settings.goals = read(); save('长期目标已保存'); };
-      if ($('#gCancel')) $('#gCancel').onclick = () => renderGoalSet();
-      if ($('#gDel')) $('#gDel').onclick = () => { if (!confirm('删除长期目标表？（可以用撤销恢复）')) return; delete data.settings.goals; save('已删除长期目标', { undoable: true }); };
+      card.querySelectorAll('[data-gr]').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const v = parseNum(inp.value);
+          if (Number.isNaN(v)) { inp.classList.add('bad'); toast('无法识别的数字或算式'); return; }
+          inp.classList.remove('bad');
+          w().rows[+inp.dataset.gr].v[+inp.dataset.gc] = v; if (v !== null) inp.value = v; mark();
+        });
+        inp.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+          e.preventDefault();
+          const d = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey) ? -1 : 1;
+          const nx = card.querySelector(`[data-gr="${+inp.dataset.gr + d}"][data-gc="${inp.dataset.gc}"]`);
+          if (nx) { nx.focus(); nx.select(); } else inp.blur();
+        });
+        inp.addEventListener('focus', () => inp.select());
+      });
+      card.querySelectorAll('[data-gy]').forEach((inp) => inp.addEventListener('change', () => {
+        const y = parseInt(inp.value, 10);
+        if (!(y > 1900 && y < 2200)) { inp.value = w().rows[+inp.dataset.gy].y; toast('请输入 4 位年份'); return; }
+        w().rows[+inp.dataset.gy].y = y; mark();
+      }));
+      card.querySelectorAll('[data-gname]').forEach((inp) => inp.addEventListener('change', () => { w().cols[+inp.dataset.gname].name = inp.value.trim() || `列${+inp.dataset.gname + 2}`; mark(); }));
+      card.querySelectorAll('[data-glink]').forEach((x) => x.addEventListener('change', () => { w().cols[+x.dataset.glink].link = x.value; mark(); }));
+      $('#gYName').addEventListener('change', (e) => { w().yearName = e.target.value.trim() || '年度'; mark(); });
+      $('#gUnit').onchange = (e) => { w().unit = +e.target.value; mark(); };
+      $('#gAt').onchange = (e) => { w().at = e.target.value; mark(); };
+      card.querySelectorAll('[data-gdelr]').forEach((b) => b.onclick = () => { w().rows.splice(+b.dataset.gdelr, 1); renderGoalSet(); });
+      card.querySelectorAll('[data-gdelc]').forEach((b) => b.onclick = () => {
+        const i = +b.dataset.gdelc, gg = w();
+        if (gg.rows.some((r) => r.v[i] !== null) && !confirm(`删除「${gg.cols[i].name}」这一列和它的全部数字？`)) return;
+        gg.cols.splice(i, 1); gg.rows.forEach((r) => r.v.splice(i, 1)); renderGoalSet();
+      });
+      $('#gAddC').onclick = () => { const gg = w(); gg.cols.push({ name: `列${gg.cols.length + 2}`, link: '' }); gg.rows.forEach((r) => r.v.push(null)); renderGoalSet();
+        const ins = card.querySelectorAll('[data-gname]'); const last = ins[ins.length - 1]; if (last) { last.focus(); last.select(); } };
+      $('#gAddR').onclick = () => { const gg = w(); const y = gg.rows.length ? Math.max(...gg.rows.map((r) => r.y)) + 1 : E.fiscalYear(thisYm);
+        gg.rows.push({ y, v: gg.cols.map(() => null) }); renderGoalSet();
+        const c = card.querySelector(`[data-gr="${gg.rows.length - 1}"][data-gc="0"]`); if (c) { c.scrollIntoView({ block: 'nearest' }); c.focus(); } };
+      $('#gSave').onclick = () => {
+        const out = JSON.parse(JSON.stringify(w()));
+        const ys = out.rows.map((r) => r.y); if (new Set(ys).size !== ys.length) { toast('有重复的年份，请先修改'); return; }
+        out.rows.sort((a, b2) => a.y - b2.y);
+        goalDraft = null; data.settings.goals = out; save('长期目标已保存', { undoable: true });
+      };
+      $('#gCancel').onclick = () => { goalDraft = null; renderGoalSet(); };
+      $('#gDel').onclick = () => { if (!confirm('删除整张长期目标表？（可以用撤销恢复）')) return; goalDraft = null; delete data.settings.goals; save('已删除长期目标', { undoable: true }); };
     }
     $('#gParse').onclick = () => {
       const p = parseGoals($('#gIn').value);
       if (!p) { toast('没有读到以年份开头的行'); return; }
-      renderGoalSet(p); toast(`读到 ${p.rows.length} 年、${p.cols.length} 列，请确认后保存`);
+      goalDraft = p; renderGoalSet(); toast(`读到 ${p.rows.length} 年、${p.cols.length} 列，请确认后保存`);
     };
   }
   // 项目名称：收入 / 储蓄 / 余额等固定项目和区块标题

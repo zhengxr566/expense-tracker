@@ -554,3 +554,9 @@ body.sidemini .side-foot .sync-state { font-size: 0; } body.sidemini .side-foot 
 .sheet thead th.yrhead:hover { color: var(--accent); }
 .sheet thead th.yrhead .sw { font-size: 11px; opacity: .6; }
 .sheet thead th.yrhead small { display: block; font-weight: 400; font-size: 10.5px; color: var(--text-3); }
+
+/* 概览：支出分类卡的年度切换 */
+.cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.cardhead h3 { margin: 0; }
+.fysw { display: inline-flex; align-items: center; gap: 4px; }
+.fysw select { padding: 3px 8px; }

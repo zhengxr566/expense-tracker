@@ -195,7 +195,7 @@
     const fys = [...new Set(months.map(E.fiscalYear))];
     const fyRows = fys.map((fy) => {
       const ms = months.filter((ym) => E.fiscalYear(ym) === fy);
-      const s = (k) => ms.reduce((a, ym) => a + calc.res[ym][k], 0);
+      const s = (k) => Math.round(ms.reduce((a, ym) => a + calc.res[ym][k], 0) / (ui.dashAvg ? ms.length || 1 : 1));
       const nf = ms.filter(isFc).length;
       const end = calc.res[ms[ms.length - 1]];
       const cls = nf === ms.length ? 'fc' : nf ? 'mixed' : '';
@@ -209,7 +209,7 @@
     const bm = months.slice(Math.max(0, ci - 11), ci + 7);
 
     app.innerHTML = `
-      ${pageHead('概览', `最新实绩月：${ymLabel(cur)}`, '<button class="btn" data-go="table">打开月度表 →</button>')}
+      ${pageHead('概览', `最新实绩月：${ymLabel(cur)}`, `<span class="seg" title="支出分类、年度汇总按合计或月平均显示"><button data-avg="0" class="${ui.dashAvg ? '' : 'on'}">合计</button><button data-avg="1" class="${ui.dashAvg ? 'on' : ''}">月平均</button></span><button class="btn" data-go="table">打开月度表 →</button>`)}
       <div class="grid kpis">
         ${kpi(esc(lbl('total', 'SUM（残り＋貯金＋NISA元金）')), r.total, null, pr ? r.total - pr.total : null)}
         ${kpi(esc(lbl('remain', '今月残り（ゆうちょ）')), r.remain, t.remain, pr ? r.remain - pr.remain : null)}
@@ -224,12 +224,28 @@
           <div class="chart-legend"><span><i class="sw box" style="background:var(--series-1)"></i>${esc(lbl('takehome', 'IBS 手取り'))}</span><span><i class="sw box" style="background:var(--series-2)"></i>${esc(lbl('spend', '支出合計'))}</span><span><i class="sw box" style="background:repeating-linear-gradient(45deg,var(--text-3) 0 2px,transparent 2px 5px)"></i>预测</span></div>
           <div id="chFlow"></div></div>
       </div>
-      <div class="card" style="margin-top:16px"><h3>${E.fiscalYear(cur)}年度 支出分类（实色=实绩，斜纹=预测）</h3>
-        <div class="catbars">${catBars(E.fiscalYear(cur))}</div></div>
+      <div class="card" style="margin-top:16px" id="catCard"></div>
       <div class="card" style="margin-top:16px"><h3>年度汇总（4月〜3月）</h3>
-        <table class="list"><thead><tr><th>年度</th><th>区分</th><th class="num">手取り合計</th><th class="num">支出合計</th><th class="num">貯蓄・投資</th><th class="num">年度末 SUM</th><th class="num">年度末 NISA運用資産</th></tr></thead>
+        <table class="list"><thead><tr><th>年度</th><th>区分</th><th class="num">手取り${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">支出${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">貯蓄・投資${ui.dashAvg ? '（月平均）' : ''}</th><th class="num">年度末 SUM</th><th class="num">年度末 NISA運用資産</th></tr></thead>
         <tbody>${fyRows}</tbody></table>
         <p class="small muted">紫色底 = 全部为预测的年度；左侧紫条 = 实绩与预测混合的年度。</p></div>`;
+
+    // 支出分类卡：可切换年度（‹ 年度 ›）
+    if (view.dashFy == null || !fys.includes(view.dashFy)) view.dashFy = E.fiscalYear(cur);
+    const drawCat = () => {
+      const fy = view.dashFy, i = fys.indexOf(fy);
+      const n = E.ymRange(`${fy}-04`, `${fy + 1}-03`).filter((ym) => calc.res[ym]).length;
+      $('#catCard').innerHTML = `<div class="cardhead"><h3>支出分类 ${ui.dashAvg ? `· 月平均（${n} 个月）` : '· 年度合计'}<span class="muted small">（实色=实绩，斜纹=预测）</span></h3>
+        <span class="fysw"><button class="btn icon small" id="cfPrev" ${i <= 0 ? 'disabled' : ''} title="上一年度">‹</button>
+        <select id="cfSel" class="btn small">${fys.map((y) => `<option value="${y}" ${y === fy ? 'selected' : ''}>${y}年度</option>`).join('')}</select>
+        <button class="btn icon small" id="cfNext" ${i >= fys.length - 1 ? 'disabled' : ''} title="下一年度">›</button></span></div>
+        <div class="catbars">${catBars(fy, !!ui.dashAvg)}</div>`;
+      $('#cfPrev').onclick = () => { view.dashFy = fys[i - 1]; drawCat(); };
+      $('#cfNext').onclick = () => { view.dashFy = fys[i + 1]; drawCat(); };
+      $('#cfSel').onchange = (e) => { view.dashFy = +e.target.value; drawCat(); };
+    };
+    drawCat();
+    app.querySelectorAll('[data-avg]').forEach((b) => b.onclick = () => { ui.dashAvg = b.dataset.avg === '1'; saveUi(); render(); });
 
     const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
     C.line($('#chAssets'), {
@@ -249,9 +265,10 @@
     });
   }
 
-  function catBars(fy) {
+  function catBars(fy, avg) {
     const ms = E.ymRange(`${fy}-04`, `${fy + 1}-03`).filter((ym) => calc.res[ym]);
-    const sum = (key, fc) => ms.filter((ym) => isFc(ym) === fc).reduce((a, ym) => a + (calc.res[ym][key] || 0), 0);
+    const dv = avg ? Math.max(1, ms.length) : 1;   // 月平均 = 年度内有数据的月份平均
+    const sum = (key, fc) => ms.filter((ym) => isFc(ym) === fc).reduce((a, ym) => a + (calc.res[ym][key] || 0), 0) / dv;
     const rows = [];
     // 顶级分类 + 下级（只有一个下级时不重复显示）
     E.catFlat(data.settings.cats).forEach((nd) => {
@@ -262,7 +279,7 @@
     return rows.filter((r) => r.top || r.a || r.f).map((r) => `<div class="cb ${r.top ? 'top' : ''}" title="实绩 ${yen(r.a)} / 预测 ${yen(r.f)}">
       <span style="${r.top ? '' : `padding-left:${r.depth * 14}px`}">${esc(r.name)}</span>
       <span class="track">${r.a > 0 ? `<i class="a" style="width:${(r.a / max) * 100}%"></i>` : ''}${r.f > 0 ? `<i class="f" style="width:${(r.f / max) * 100}%"></i>` : ''}</span>
-      <span class="num">${plain(r.a + r.f)}</span></div>`).join('');
+      <span class="num">${plain(Math.round(r.a + r.f))}</span></div>`).join('') || '<div class="muted small">这个年度没有支出数据</div>';
   }
 
   // ---------------------------------------------------------------- month table

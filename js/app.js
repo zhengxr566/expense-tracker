@@ -189,8 +189,8 @@
       const gy = gt !== null ? goalYearOf(data.settings.goals, cur) : null;
       if (gt !== null) target = gt;
       const pct = target ? Math.max(0, Math.min(100, (val / target) * 100)) : null;
-      return `<div class="card kpi"><div class="label">${label}</div><div class="value">${yen(val)}</div>
-        <div class="meta">${d != null ? `<span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${yen(Math.abs(d))}</span> 较上月` : '&nbsp;'}
+      return `<div class="card kpi ${key === 'total' ? 'hero' : ''}"><div class="label">${label}</div><div class="value">${yen(val)}</div>
+        <div class="meta">${d != null ? `<span class="chip ${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${yen(Math.abs(d))}</span> 较上月` : '&nbsp;'}
         ${target ? ` · ${gy !== null ? `${gy}${data.settings.goals.at === 'cy' ? '年' : '年度'}目标` : '目标'} ${yen(target)}（${pct.toFixed(0)}%）` : ''}</div>
         ${target ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>`;
     };
@@ -211,7 +211,7 @@
     const ci = months.indexOf(cur);
     const bm = months.slice(Math.max(0, ci - 11), ci + 7);
 
-    app.innerHTML = `
+    app.innerHTML = `<div class="dash">
       ${pageHead('概览', `最新实绩月：${ymLabel(cur)}`, `<span class="seg" title="支出分类、年度汇总按合计或月平均显示"><button data-avg="0" class="${ui.dashAvg ? '' : 'on'}">合计</button><button data-avg="1" class="${ui.dashAvg ? 'on' : ''}">月平均</button></span><button class="btn" data-go="table">打开月度表 →</button>`)}
       <div class="grid kpis">
         ${kpi(esc(lbl('total', 'SUM（残り＋貯金＋NISA元金）')), r.total, null, pr ? r.total - pr.total : null, 'total')}
@@ -234,7 +234,7 @@
       <div class="card" style="margin-top:16px"><h3>年度汇总（4月〜3月）</h3>
         <div style="overflow-x:auto"><table class="list"><thead><tr><th>年度</th><th>区分</th><th class="num">手取り${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">支出${ui.dashAvg ? '（月平均）' : '合計'}</th><th class="num">貯蓄・投資${ui.dashAvg ? '（月平均）' : ''}</th><th class="num">年度末 SUM</th><th class="num">年度末 NISA運用資産</th></tr></thead>
         <tbody>${fyRows}</tbody></table></div>
-        <p class="small muted">紫色底 = 全部为预测的年度；左侧紫条 = 实绩与预测混合的年度。</p></div>`;
+        <p class="small muted">紫色底 = 全部为预测的年度；左侧紫条 = 实绩与预测混合的年度。</p></div></div>`;
 
     // 支出分类卡：可切换年度（‹ 年度 ›）
     if (view.dashFy == null || !fys.includes(view.dashFy)) view.dashFy = E.fiscalYear(cur);
@@ -292,7 +292,8 @@
         if (!res) return `<td class="num gl"><b>${f(t)}</b><span class="gsub muted">无数据</span></td>`;
         const a = res[c.link] / u, pct = t ? (a / t) * 100 : null, ok = a >= t;
         return `<td class="num gl ${isFc(ym) ? 'gfc' : ''}" title="${ymLabel(ym)} ${isFc(ym) ? '预测' : '实绩'}：${yen(res[c.link])}"><b>${f(t)}</b>
-          <span class="gsub ${ok ? 'up' : 'down'}">${isFc(ym) ? '预' : '实'} ${f(Math.round(a))}${pct !== null ? ` · ${pct.toFixed(0)}%` : ''}</span></td>`;
+          <span class="gsub ${ok ? 'up' : 'down'}">${isFc(ym) ? '预' : '实'} ${f(Math.round(a))}${pct !== null ? ` · ${pct.toFixed(0)}%` : ''}</span>
+          ${pct !== null ? `<i class="gbar ${ok ? 'ok' : 'ng'} ${isFc(ym) ? 'f' : ''}"><b style="width:${Math.max(2, Math.min(100, pct)).toFixed(0)}%"></b></i>` : ''}</td>`;
       }).join('');
       return `<tr class="${row.y === curY ? 'gnow' : ''}"><td>${row.y}</td>${tds}</tr>`;
     }).join('');

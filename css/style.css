@@ -633,3 +633,74 @@ body.filling, body.filling * { cursor: crosshair !important; user-select: none; 
 .btn.ghost { background: none; border-color: transparent; color: var(--text-3); }
 .btn.ghost:hover { color: var(--neg); background: var(--surface-2); }
 .grow { flex: 1; }
+
+/* 并排时两张卡片等高：长期目标的表格填满剩余高度，超出部分在表格内滚动 */
+@media (min-width: 1101px) {
+  .dashpair { align-items: stretch; }
+  .dashpair > .goalcard { display: flex; flex-direction: column; min-height: 0; }
+  .dashpair > .goalcard .goalwrap { flex: 1 1 0; min-height: 240px; max-height: none; }
+}
+
+/* ============================================================
+   概览：精致化
+   ============================================================ */
+.dash { --dash-r: 16px; --dash-shadow: 0 1px 2px rgba(16,24,40,.04), 0 4px 16px -4px rgba(16,24,40,.07); }
+@media (prefers-color-scheme: dark) { .dash { --dash-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px -8px rgba(0,0,0,.6); } }
+.dash .pagehead { margin-bottom: 22px; }
+.dash .pagehead h1 { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.dash .card { border-radius: var(--dash-r); border-color: color-mix(in srgb, var(--line) 70%, transparent); box-shadow: var(--dash-shadow); padding: 20px 22px; }
+.dash .grid { gap: 18px; }
+.dash h3, .dash .cardhead h3 { font-size: 14px; font-weight: 650; color: var(--text); letter-spacing: 0; margin-bottom: 12px; }
+.dash .cardhead h3 { margin: 0; }
+.dash .cardhead { margin-bottom: 10px; }
+.dash h3 .muted, .dash h3 .small { font-weight: 400; }
+
+/* KPI */
+.dash .kpis { gap: 18px; margin-bottom: 18px; }
+.dash .kpi { position: relative; overflow: hidden; padding: 18px 20px 16px; }
+.dash .kpi .label { font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: .02em; }
+.dash .kpi .value { font-size: 28px; font-weight: 700; letter-spacing: -.02em; margin: 8px 0 8px; }
+.dash .kpi .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; }
+.dash .chip { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 99px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dash .chip.up { background: color-mix(in srgb, var(--pos) 12%, transparent); }
+.dash .chip.down { background: color-mix(in srgb, var(--neg) 11%, transparent); }
+.dash .kpi .bar { height: 6px; margin-top: 12px; background: color-mix(in srgb, var(--text-3) 18%, transparent); }
+.dash .kpi .bar > i { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, #fff), var(--accent)); }
+/* 主 KPI：SUM */
+.dash .kpi.hero { background: linear-gradient(135deg, #1f6fd1 0%, #2b55c9 55%, #4a3fbf 100%); border-color: transparent; color: #fff;
+  box-shadow: 0 10px 28px -10px rgba(43, 85, 201, .55); }
+.dash .kpi.hero::after { content: ""; position: absolute; right: -40px; top: -60px; width: 180px; height: 180px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,255,255,.18), transparent 70%); pointer-events: none; }
+.dash .kpi.hero .label, .dash .kpi.hero .meta { color: rgba(255,255,255,.82); }
+.dash .kpi.hero .chip { background: rgba(255,255,255,.18); color: #fff; }
+
+/* 图表卡片 */
+.dash .chart-legend { margin-bottom: 12px; }
+
+/* 支出分类 */
+.dash .catbars .cb { padding: 5px 0; }
+.dash .catbars .cb.top { padding-top: 12px; margin-top: 10px; }
+.dash .catbars .track { height: 10px; background: color-mix(in srgb, var(--text-3) 12%, transparent); border-radius: 99px; overflow: hidden; gap: 0; }
+.dash .catbars .track i { border-radius: 0; }
+.dash .catbars .track i:last-child { border-radius: 0 99px 99px 0; }
+.dash .catbars .cb .num { font-weight: 600; }
+
+/* 长期目标 */
+.dash .goalwrap { border-color: color-mix(in srgb, var(--line) 70%, transparent); border-radius: 12px; }
+.dash .goaltbl thead th { background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); font-size: 11.5px; }
+.dash .goaltbl td.gfc { background: transparent; }
+.dash .goaltbl td.gl b { font-size: 13.5px; }
+.dash .goaltbl .gsub { font-size: 10.5px; font-weight: 500; margin-top: 1px; }
+.gbar { display: block; height: 4px; border-radius: 99px; margin-top: 4px; margin-left: auto; width: 100%; max-width: 110px;
+  background: color-mix(in srgb, var(--text-3) 16%, transparent); overflow: hidden; }
+.gbar b { display: block; height: 100%; border-radius: 99px; }
+.gbar.ok b { background: var(--pos); }
+.gbar.ng b { background: var(--neg); }
+.gbar.f b { opacity: .5; }
+.dash .goaltbl tr.gnow td { background: var(--accent-soft); box-shadow: none; }
+.dash .goaltbl tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 80%, transparent); }
+
+/* 年度汇总 */
+.dash table.list th { font-size: 11.5px; text-transform: none; letter-spacing: .02em; }
+.dash table.list tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 80%, transparent); }
+.dash table.list td.num { font-variant-numeric: tabular-nums; }

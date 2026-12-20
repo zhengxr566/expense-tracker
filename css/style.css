@@ -577,3 +577,20 @@ body.sidemini .side-foot .sync-state { font-size: 0; } body.sidemini .side-foot 
 .sheet td.lab .lw > .tri:not(:empty) { flex: none; width: 17px; }
 .hidn { margin-left: 6px; font-size: 10.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 99px; padding: 0 6px; white-space: nowrap; flex: none; }
 .sheet tr.h .tri:not(:empty) { width: 16px; height: 16px; font-size: 12px; }
+
+/* Excel 式填充柄 */
+.sheet td.v .fillh {
+  position: absolute; right: -4px; bottom: -4px; width: 8px; height: 8px; z-index: 3;
+  background: var(--accent); border: 1.5px solid var(--surface); border-radius: 1px; cursor: crosshair;
+}
+.sheet td.v .fillh:hover { transform: scale(1.3); }
+body.filling, body.filling * { cursor: crosshair !important; user-select: none; }
+.sheet td.v.fillprev { outline: 1.5px dashed var(--accent); outline-offset: -2px; background-color: var(--accent-soft); }
+.fillopts {
+  position: fixed; z-index: 80; display: flex; align-items: center; gap: 2px; padding: 3px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.14); font-size: 12px;
+}
+.fillopts .fo-ic { padding: 0 5px; color: var(--accent); font-size: 14px; }
+.fillopts button { border: 0; background: none; padding: 4px 8px; border-radius: 6px; color: var(--text-2); cursor: pointer; font: inherit; }
+.fillopts button:hover { background: var(--surface-2); color: var(--text); }
+.fillopts button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }

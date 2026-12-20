@@ -456,7 +456,7 @@
     app.querySelectorAll('th.colhead[data-ym]').forEach((th) => th.addEventListener('click', () => toggleStatus(th.dataset.ym)));
     // Excel 式：单击选中，双击打开详情编辑
     app.querySelectorAll('.sheet td.v').forEach((td) => {
-      td.addEventListener('mousedown', (e) => { if (e.target.closest('input')) return; e.preventDefault(); selectCell(td, e.shiftKey); });
+      td.addEventListener('mousedown', (e) => { if (e.target.closest('input,.fillh')) return; e.preventDefault(); selectCell(td, e.shiftKey); });
       td.addEventListener('dblclick', () => { if (td.dataset.k) openEditor(td); else if (td.dataset.src) jumpToSource(td); });
     });
     $('#propsBtn').onclick = () => { ui.props = ui.props === false; saveUi(); render(); };
@@ -1319,6 +1319,13 @@
     const cells = selCells();
     cells.forEach((td) => td.classList.add('insel'));
     const f = cellAt(sel.f.rk, sel.f.ym); if (f) f.classList.add('sel');
+    // 填充柄：选区右下角的小方块
+    document.querySelectorAll('.sheet .fillh').forEach((h) => h.remove());
+    const g0 = selRange();
+    if (g0 && !isNarrow()) {
+      const br = cellAt(g0.rows[g0.rows.length - 1], g0.cols[g0.cols.length - 1]);
+      if (br) br.insertAdjacentHTML('beforeend', '<span class="fillh" title="拖动填充：复制数值、备注和实绩/预测（像 Excel 一样）"></span>');
+    }
     if (info) {
       const nums = cells.map((td) => parseFloat(td.dataset.raw)).filter((x) => isFinite(x));
       info.innerHTML = cells.length > 1 ? `已选 ${cells.length} 格 · 合计 <b class="num">${plain(nums.reduce((a, b) => a + b, 0))}</b>` : '';
@@ -1401,6 +1408,165 @@
     const w = $('.tbl-wrap'); if (w) w.focus({ preventScroll: true });
     return true;
   }
+  // ================================================================ Excel 式填充柄
+  // 拖动选区右下角的小方块，把选区的内容按顺序重复填到拖过的格子。
+  // 模式：all = 数值+格式（备注、实绩/预测）；value = 仅数值；fmt = 仅格式；series = 等差序列
+  let fillDrag = null, fillLast = null;
+  const FILL_MODES = [['all', '数值和格式'], ['value', '仅数值'], ['fmt', '仅格式'], ['series', '等差序列']];
+  function fillTargets(fd, td) {
+    const p = posOf(td), r = fd.rows.indexOf(p.rk), c = fd.cols.indexOf(p.ym);
+    if (r < 0 || c < 0) return fd.tgt;
+    const dr = r > fd.r2 ? r - fd.r2 : r < fd.r1 ? r - fd.r1 : 0;
+    const dc = c > fd.c2 ? c - fd.c2 : c < fd.c1 ? c - fd.c1 : 0;
+    if (!dr && !dc) return null;
+    if (Math.abs(dr) >= Math.abs(dc)) return { v: true, a: dr > 0 ? fd.r2 + 1 : r, b: dr > 0 ? r : fd.r1 - 1 };
+    return { v: false, a: dc > 0 ? fd.c2 + 1 : c, b: dc > 0 ? c : fd.c1 - 1 };
+  }
+  function paintFill(fd) {
+    document.querySelectorAll('.sheet td.fillprev').forEach((t) => t.classList.remove('fillprev'));
+    if (!fd.tgt) return;
+    fillCellsOf(fd).forEach(({ td }) => td && td.classList.add('fillprev'));
+  }
+  // 目标格子列表，附带对应的来源格（按图案循环）和它在序列中的位置
+  function fillCellsOf(fd) {
+    const out = [], t = fd.tgt;
+    if (t.v) {
+      const n = fd.r2 - fd.r1 + 1;
+      for (let c = fd.c1; c <= fd.c2; c++) for (let r = t.a; r <= t.b; r++) {
+        const si = (((r - fd.r1) % n) + n) % n;
+        out.push({ td: cellAt(fd.rows[r], fd.cols[c]), src: cellAt(fd.rows[fd.r1 + si], fd.cols[c]), line: fd.rows.slice(fd.r1, fd.r2 + 1).map((rk) => cellAt(rk, fd.cols[c])), pos: r - fd.r1 });
+      }
+    } else {
+      const n = fd.c2 - fd.c1 + 1;
+      for (let r = fd.r1; r <= fd.r2; r++) for (let c = t.a; c <= t.b; c++) {
+        const si = (((c - fd.c1) % n) + n) % n;
+        out.push({ td: cellAt(fd.rows[r], fd.cols[c]), src: cellAt(fd.rows[r], fd.cols[fd.c1 + si]), line: fd.cols.slice(fd.c1, fd.c2 + 1).map((ym) => cellAt(fd.rows[r], ym)), pos: c - fd.c1 });
+      }
+    }
+    return out;
+  }
+  const cellVal = (td) => { if (!td || !td.dataset.k) return null; const m = data.months[td.dataset.ym]; return m && typeof m.v[td.dataset.k] === 'number' ? m.v[td.dataset.k] : null; };
+  function applyFill(plan, mode) {
+    let nv = 0, nf = 0; const msgs = [];
+    const stBy = {};   // ym → { st → [keys] }
+    plan.forEach((x) => {
+      if (!x.ym || !x.k) return;
+      const m = data.months[x.ym]; if (!m) return;
+      if (mode !== 'fmt') {
+        let v = x.val;
+        if (mode === 'series') {
+          const pts = x.line.map((v2, i) => [i, v2]).filter((q) => q[1] !== null);
+          if (pts.length >= 2) {   // 最小二乘直线，像 Excel 的等差填充
+            const n = pts.length, sx = pts.reduce((a, q) => a + q[0], 0), sy = pts.reduce((a, q) => a + q[1], 0);
+            const sxx = pts.reduce((a, q) => a + q[0] * q[0], 0), sxy = pts.reduce((a, q) => a + q[0] * q[1], 0);
+            const k = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1), b0 = (sy - k * sx) / n;
+            v = Math.round((b0 + k * x.pos) * 100) / 100;
+          }
+        }
+        const old = typeof m.v[x.k] === 'number' ? m.v[x.k] : null;
+        if (v === null) { if (x.k in m.v) { delete m.v[x.k]; nv++; } } else if (old !== v) { m.v[x.k] = v; nv++; }
+        x.old = old;
+      }
+      if (mode === 'all' || mode === 'fmt') {
+        const note = x.note || '';
+        if ((m.notes[x.k] || '') !== note) { if (note) m.notes[x.k] = note; else delete m.notes[x.k]; nf++; }
+        if (x.st && !x.k.startsWith('ov')) {
+          if (cellSt(m, x.k) !== x.st) nf++;
+          ((stBy[x.ym] = stBy[x.ym] || {})[x.st] = stBy[x.ym][x.st] || []).push(x);
+        }
+      }
+    });
+    Object.entries(stBy).forEach(([ym, by]) => Object.entries(by).forEach(([st, xs]) => {
+      const olds = {}; xs.forEach((x) => { if (x.old !== undefined && x.old !== null) olds[x.k] = x.old; });
+      const msg = setCellStatus(ym, xs.map((x) => x.k), st, olds);
+      if (msg && msg.includes('整月')) msgs.push(msg);
+    }));
+    return { nv, nf, msgs };
+  }
+  function runFill(mode, first) {
+    const f = fillLast; if (!f) return;
+    if (!first) data = normalize(JSON.parse(f.before));
+    const r = applyFill(f.plan, mode);
+    f.mode = mode;
+    const name = FILL_MODES.find((q) => q[0] === mode)[1];
+    const msg = r.msgs.length ? r.msgs[r.msgs.length - 1] : (r.nv || r.nf ? `已填充 ${f.plan.length} 格（${name}）` : '内容相同，没有变化');
+    // 选区扩展到 来源 + 填充 的范围
+    const fd = f.fd, t = fd.tgt;
+    const rA = t.v ? Math.min(fd.r1, t.a) : fd.r1, rB = t.v ? Math.max(fd.r2, t.b) : fd.r2;
+    const cA = t.v ? fd.c1 : Math.min(fd.c1, t.a), cB = t.v ? fd.c2 : Math.max(fd.c2, t.b);
+    sel = { a: { rk: fd.rows[rA], ym: fd.cols[cA] }, f: { rk: fd.rows[rB], ym: fd.cols[cB] } };
+    save(msg, first ? { undoable: true } : { noHistory: true });
+    showFillOpts();
+  }
+  function showFillOpts() {
+    document.querySelectorAll('.fillopts').forEach((x) => x.remove());
+    const f = fillLast; if (!f || view.tab !== 'table') return;
+    const g = selRange(); if (!g) return;
+    const br = cellAt(g.rows[g.rows.length - 1], g.cols[g.cols.length - 1]); if (!br) return;
+    const box = document.createElement('div');
+    box.className = 'fillopts';
+    box.innerHTML = `<span class="fo-ic" title="填充选项">⊞</span>${FILL_MODES.map(([k, n]) => `<button data-fm="${k}" class="${k === f.mode ? 'on' : ''}">${n}</button>`).join('')}`;
+    document.body.appendChild(box);
+    const rc = br.getBoundingClientRect();
+    box.style.left = Math.min(innerWidth - box.offsetWidth - 8, rc.right + 2) + 'px';
+    box.style.top = Math.min(innerHeight - box.offsetHeight - 8, rc.bottom + 2) + 'px';
+    // 重绘后表格会恢复滚动位置（也触发 scroll），稍后再开始监听用户滚动
+    setTimeout(() => { const w = $('.tbl-wrap'); if (w && box.isConnected) w.addEventListener('scroll', () => box.remove(), { once: true }); }, 250);
+    box.querySelectorAll('[data-fm]').forEach((b) => b.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); runFill(b.dataset.fm, false); });
+  }
+  const hideFillOpts = () => { fillLast = null; document.querySelectorAll('.fillopts').forEach((x) => x.remove()); };
+  document.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.fillopts')) return;
+    const h = e.target.closest('.sheet .fillh');
+    if (!h) { if (fillLast) hideFillOpts(); return; }
+    e.preventDefault(); e.stopPropagation();
+    if (inlineEd) commitInline();
+    const g = selRange(); if (!g) return;
+    const rows = gridRows().map((tr) => tr.dataset.rk), cols = gridCols();
+    fillDrag = { rows, cols, r1: rows.indexOf(g.rows[0]), r2: rows.indexOf(g.rows[g.rows.length - 1]), c1: cols.indexOf(g.cols[0]), c2: cols.indexOf(g.cols[g.cols.length - 1]), tgt: null, x: e.clientX, y: e.clientY };
+    document.body.classList.add('filling');
+  }, true);
+  document.addEventListener('mousemove', (e) => {
+    if (!fillDrag) return;
+    fillDrag.x = e.clientX; fillDrag.y = e.clientY;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const td = el && el.closest('.sheet td.v');
+    if (td) { fillDrag.tgt = fillTargets(fillDrag, td); paintFill(fillDrag); }
+  });
+  // 拖到表格边缘时自动滚动
+  setInterval(() => {
+    if (!fillDrag) return;
+    const w = $('.tbl-wrap'); if (!w) return;
+    const r = w.getBoundingClientRect(), sp = 24;
+    let dx = 0, dy = 0;
+    if (fillDrag.x > r.right - 30) dx = sp; else if (fillDrag.x < r.left + 200) dx = fillDrag.x < r.left + 170 ? -sp : 0;
+    if (fillDrag.y > r.bottom - 30) dy = sp; else if (fillDrag.y < r.top + 50) dy = -sp;
+    if (dx || dy) {
+      w.scrollBy(dx, dy);
+      const el = document.elementFromPoint(fillDrag.x, fillDrag.y), td = el && el.closest('.sheet td.v');
+      if (td) { fillDrag.tgt = fillTargets(fillDrag, td); paintFill(fillDrag); }
+    }
+  }, 60);
+  document.addEventListener('mouseup', (e) => {
+    if (!fillDrag) return;
+    const fd = fillDrag; fillDrag = null;
+    document.body.classList.remove('filling');
+    document.querySelectorAll('.sheet td.fillprev').forEach((t) => t.classList.remove('fillprev'));
+    if (!fd.tgt) return;
+    const cells = fillCellsOf(fd);
+    // 记录来源内容（重绘前读取）
+    const plan = cells.filter((x) => x.td && x.td.dataset.k).map((x) => {
+      const sm = x.src && data.months[x.src.dataset.ym], sk = x.src && x.src.dataset.k;
+      return { ym: x.td.dataset.ym, k: x.td.dataset.k, val: cellVal(x.src), line: x.line.map(cellVal), pos: x.pos,
+        note: sm && sk ? (sm.notes[sk] || '') : '', st: sm && sk ? cellSt(sm, sk) : null };
+    });
+    if (!plan.length) { toast('拖过的格子都不能直接填写（自动集计或镜像行）'); return; }
+    // 跨月份横向填充时，默认不改变目标月的实绩/预测（避免把未来月份标成实绩）
+    const mode = e.ctrlKey || e.metaKey ? 'series' : (fd.tgt.v ? 'all' : 'value');
+    fillLast = { fd, plan, before: JSON.stringify(data), mode };
+    runFill(mode, true);
+  });
+
   function copySel(e) {
     const g = selRange(); if (!g) return false;
     const tsv = g.rows.map((rk) => g.cols.map((ym) => { const td = cellAt(rk, ym); return td ? (td.dataset.raw ?? '') : ''; }).join('\t')).join('\n');

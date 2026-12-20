@@ -532,3 +532,19 @@ body.sidemini .side-foot .sync-state { font-size: 0; } body.sidemini .side-foot 
 .sheet td.v.cst.now { box-shadow: inset 3px 0 0 var(--accent), inset -1px 0 0 var(--accent); }
 .sheet td.v.cst.fc.now { box-shadow: inset 3px 0 0 var(--fc-head), inset -1px 0 0 var(--accent); }
 .sheet .colhead .pill small { font-size: 10px; opacity: .8; }
+
+/* 窗口变窄时：左侧只留一条图标栏，并一直保持（不受拖动过的宽度影响） */
+@media (max-width: 900px) {
+  .side { width: 64px !important; }
+}
+/* 电脑上把窗口拉得很窄（≤700px）：仍保留更窄的图标栏，不切换成手机的底部导航 */
+@media (max-width: 700px) and (hover: hover) and (pointer: fine) {
+  .side { display: flex; width: 52px !important; padding: 12px 4px; align-items: center; }
+  .side .brand { padding: 0 0 10px; }
+  .side .brand .logo { width: 28px; height: 28px; font-size: 15px; }
+  .side .nav button { padding: 9px; justify-content: center; }
+  .side .qa-btn { padding: 9px; }
+  .bottomnav { display: none !important; }
+  main { padding-bottom: 24px; }
+  .toast { bottom: 24px; }
+}

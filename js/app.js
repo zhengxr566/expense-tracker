@@ -122,11 +122,43 @@
 
   function setStatus(ym, st) {
     const m = ensureMonth(ym);
-    if (m.status === st) return;
-    if (st === 'actual') m.plan = { ...m.v };
+    if (m.status === st && !m.cs) return;
+    if (st === 'actual') m.plan = { ...m.v, ...(m.plan || {}) };   // 已单独确认过的格子保留它们当时的预测值
     else delete m.plan;
     m.status = st;
+    delete m.cs;
   }
+  // ---- 每个输入格单独的 实绩 / 预测（m.cs[key]；没有记录 = 跟随月份）----
+  const cellSt = (m, k) => (m && m.cs && m.cs[k]) || (m ? m.status : 'actual');
+  const inputKeysOf = (m) => E.buildLayout(S_()).filter((r) => r.i && !r.i.startsWith('ov_')).map((r) => r.i).filter((k) => typeof m.v[k] === 'number');
+  // 把一个月的若干格设为 st；全部输入格都是实绩时整月自动转为实绩，有格改回预测时整月转为预测。返回提示文字
+  function setCellStatus(ym, keys, st, oldVals) {
+    const m = data.months[ym]; if (!m) return '';
+    m.cs = m.cs || {};
+    let n = 0;
+    keys.forEach((k) => {
+      if (cellSt(m, k) === st) return;
+      if (st === 'actual') {   // 记下转为实绩前的值，作为这一格的「计划」（预实对比用）
+        m.plan = m.plan || {};
+        const ov = oldVals && k in oldVals ? oldVals[k] : m.v[k];
+        if (!(k in m.plan) && typeof ov === 'number') m.plan[k] = ov;
+      } else if (m.plan) delete m.plan[k];
+      m.cs[k] = st; n++;
+    });
+    let msg = n ? `${n} 格已设为${st === 'actual' ? '实绩' : '预测'}` : '';
+    const all = inputKeysOf(m);
+    if (m.status === 'forecast' && all.length && all.every((k) => cellSt(m, k) === 'actual')) {
+      m.status = 'actual'; m.plan = m.plan || {}; msg = `${ymLabel(ym)} 的项目已全部是实绩，整月自动转为实绩`;
+    } else if (m.status === 'actual' && all.some((k) => cellSt(m, k) === 'forecast')) {
+      all.forEach((k) => { if (!m.cs[k]) m.cs[k] = 'actual'; });
+      m.status = 'forecast'; msg = `${ymLabel(ym)} 有项目改为预测，整月转为预测（已是实绩的格子保持不变）`;
+    }
+    for (const k in m.cs) if (m.cs[k] === m.status) delete m.cs[k];
+    if (!Object.keys(m.cs).length) delete m.cs;
+    return msg;
+  }
+  // 这个月已确认为实绩的输入格数 / 全部
+  function monthProgress(m) { const all = inputKeysOf(m); return { done: all.filter((k) => cellSt(m, k) === 'actual').length, all: all.length }; }
 
   // ---------------------------------------------------------------- empty
   function emptyHtml() {
@@ -247,7 +279,8 @@
       const m = data.months[ym];
       if (!m) return `<th class="colhead"><span class="m">${+ym.slice(5)}月</span><span class="pill" style="opacity:.4">—</span></th>`;
       const fc = m.status === 'forecast';
-      return `<th class="colhead ${fc ? 'fc' : ''}${ym === thisYm ? ' now' : ''}" data-ym="${ym}" title="点击切换 实绩/预测"><span class="m">${+ym.slice(5)}月</span><span class="pill ${fc ? 'forecast' : 'actual'}">${fc ? '预测' : '实绩'}</span></th>`;
+      const pg = fc && m.cs ? monthProgress(m) : null;
+      return `<th class="colhead ${fc ? 'fc' : ''}${ym === thisYm ? ' now' : ''}" data-ym="${ym}" title="点击切换整月的 实绩/预测${pg ? `（已确认 ${pg.done}/${pg.all} 项）` : ''}"><span class="m">${+ym.slice(5)}月</span><span class="pill ${fc ? 'forecast' : 'actual'}">${fc ? '预测' : '实绩'}${pg ? ` <small>${pg.done}/${pg.all}</small>` : ''}</span></th>`;
     }).join('');
 
     const sumable = (row) => !(row.cls || '').includes('bal') && !(row.ov || '').startsWith('ov_') && row.i !== 'profit' && !(row.i || '').startsWith('ov_');
@@ -291,7 +324,8 @@
         const m = data.months[ym];
         const r = res[ym];
         if (!m || !r) return '<td></td>';
-        const fc = (m.status === 'forecast' ? 'fc' : '') + nowCls(ym);
+        const ck = row.i || (row.mir && row.mir.startsWith('a:') ? row.mir : '');
+        const fc = ((ck ? cellSt(m, ck) : m.status) === 'forecast' ? 'fc' : '') + nowCls(ym) + (ck && m.cs && m.cs[ck] ? ' cst' : '');
         let val, kls = 'v num ' + fc, attrs = '', note = '';
         if (row.mir) {   // 分类下的项目（只读，金额来自支付方式下的那一行）
           val = row.mir.startsWith('rem:') ? (r[row.mir] || 0) : (typeof m.v[row.mir] === 'number' ? m.v[row.mir] : 0);
@@ -920,9 +954,18 @@
     // 备注
     if (k) html += sec('note', '备注', `<textarea id="prNote" class="in" rows="3" placeholder="例：仙台现地调查4万">${esc(m.notes[k] || '')}</textarea><div class="hint">离开输入框时自动保存。</div>`);
     // 月份
-    html += sec('month', '月份', `<div>${ymLabel(ym)} 当前为 <b>${m.status === 'forecast' ? '预测' : '实绩'}</b></div>
-      ${m.plan && k && typeof m.plan[k] === 'number' ? `<div class="hint">预测时的计划值：${yen(m.plan[k])}</div>` : ''}
-      <button class="btn small" id="prStatus">${m.status === 'forecast' ? '转为实绩' : '转回预测'}</button>`);
+    {
+      const pg = monthProgress(m);
+      const multiIn = cells.filter((td) => td.dataset.k && !td.dataset.k.startsWith('ov')).length;
+      const stk = row.i || '';
+      html += sec('month', '实绩 / 预测', `
+        ${stk ? `<div class="cstrow">这一格：<span class="seg cst"><button type="button" data-cst="actual" class="${cellSt(m, stk) === 'actual' ? 'on' : ''}">实绩</button><button type="button" data-cst="forecast" class="${cellSt(m, stk) === 'forecast' ? 'on' : ''}">预测</button></span></div>` : '<div class="hint">计算格没有单独的实绩/预测，跟随它用到的输入格。</div>'}
+        ${multiIn > 1 ? `<div class="cstrow">选中的 ${multiIn} 个输入格：<button class="btn small" data-cstm="actual">全部设为实绩</button> <button class="btn small" data-cstm="forecast">全部设为预测</button></div>` : ''}
+        ${m.plan && stk && typeof m.plan[stk] === 'number' ? `<div class="hint">预测时的计划值：${yen(m.plan[stk])}</div>` : ''}
+        <div class="cstmonth">${ymLabel(ym)} 整月：<b>${m.status === 'forecast' ? '预测' : '实绩'}</b>${m.status === 'forecast' && pg.all ? `（已确认 ${pg.done}/${pg.all} 项）` : ''}
+          <button class="btn small" id="prStatus">${m.status === 'forecast' ? '整月转为实绩' : '整月改回预测'}</button></div>
+        <div class="hint">所有有数值的输入格都设为实绩后，整月会自动转为实绩。</div>`);
+    }
     // 行
     const spec = manageSpec(row);
     html += sec('row', '这一行', `<div>${esc(row.l || nm)}</div>${spec ? `<button class="btn small" data-prm="${esc(spec)}">改名 / 移动 / 删除…</button>` : ''}`);
@@ -951,6 +994,13 @@
       save('备注已保存');
     });
     $('#prStatus').onclick = () => toggleStatus(ym);
+    box.querySelectorAll('[data-cst]').forEach((b) => b.onclick = () => { const msg = setCellStatus(ym, [row.i], b.dataset.cst); if (msg) save(msg, { undoable: true }); });
+    box.querySelectorAll('[data-cstm]').forEach((b) => b.onclick = () => {
+      const by = {};
+      cells.forEach((td) => { if (td.dataset.k && !td.dataset.k.startsWith('ov')) (by[td.dataset.ym] = by[td.dataset.ym] || []).push(td.dataset.k); });
+      const msgs = Object.keys(by).map((y) => setCellStatus(y, by[y], b.dataset.cstm)).filter(Boolean);
+      if (msgs.length) save(msgs.find((x) => x.includes('整月')) || msgs[0], { undoable: true });
+    });
     box.querySelectorAll('[data-prm]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); openManage(b, b.dataset.prm); });
     if (fxe) fxe.bind();
   }
@@ -1134,6 +1184,7 @@
       <div class="sub">${ymLabel(ym)} · <span class="pill ${m.status === 'forecast' ? 'forecast' : 'actual'}">${m.status === 'forecast' ? '预测' : '实绩'}</span>
         ${m.plan && typeof m.plan[k] === 'number' ? ` · 计划 ${yen(m.plan[k])}` : ''}</div>
       ${catInfo}${fxInfo}
+      ${!isOv ? `<div class="cstrow">这一格：<span class="seg cst"><button type="button" data-st="actual" class="${cellSt(m, k) === 'actual' ? 'on' : ''}">实绩</button><button type="button" data-st="forecast" class="${cellSt(m, k) === 'forecast' ? 'on' : ''}">预测</button></span></div>` : ''}
       <label>${isBal ? '实际余额' : isOv ? '金额（覆盖计算值）' : '金额（円）'}${prevV !== null ? ` <button class="link" id="pPrev" title="使用上个月的数值">上月 ${plain(prevV)} ↵</button>` : ''}</label>
       <input type="text" inputmode="decimal" class="big" id="pVal" value="${cur === '' ? '' : cur}" placeholder="${row.auto || isOv ? '自动' : '0'}" autocomplete="off">
       <div class="hint">可输入算式，如 <code>12000+3480</code>。${autoInfo}</div>
@@ -1171,6 +1222,10 @@
       const ny = E.ymAdd(ym, dir === 'right' ? 1 : -1);
       return data.months[ny] ? { ym: ny, k } : null;
     };
+    let chosenSt = cellSt(m, k);
+    p.querySelectorAll('.cst [data-st]').forEach((b) => b.onclick = () => {
+      chosenSt = b.dataset.st; p.querySelectorAll('.cst [data-st]').forEach((x) => x.classList.toggle('on', x === b));
+    });
     const apply = (fill, dir) => {
       const v = parse();
       if (Number.isNaN(v)) { inp.style.borderColor = 'var(--neg)'; inp.focus(); return; }
@@ -1181,8 +1236,10 @@
       const note = $('#pNote').value.trim();
       if (note) m.notes[k] = note; else delete m.notes[k];
       if (fill) later.forEach((x) => set(data.months[x]));
-      const changed = fill || old !== m.v[k] || oldNote !== note;
-      if (changed) save(fill ? `已填充到之后 ${later.length} 个预测月` : null); else closePop();
+      let stMsg = '';
+      if (!isOv && chosenSt !== cellSt(m, k)) stMsg = setCellStatus(ym, [k], chosenSt, { [k]: old }) || ' ';
+      const changed = fill || old !== m.v[k] || oldNote !== note || stMsg;
+      if (changed) save(fill ? `已填充到之后 ${later.length} 个预测月` : (stMsg.trim() || null)); else closePop();
       flash(ym, k);
       if (tgt) {
         if (E.fiscalYear(tgt.ym) !== view.fy) { view.fy = E.fiscalYear(tgt.ym); render(); }

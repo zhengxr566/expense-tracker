@@ -235,7 +235,7 @@
       const m = data.months[ym] || { v: {} };
       const r = computeMonth(m.v || {}, prev, s);
       out[ym] = r;
-      if (m.plan) out[ym].planRes = computeMonth(m.plan, prev, s);
+      if (m.plan) out[ym].planRes = computeMonth({ ...(m.v || {}), ...m.plan }, prev, s);   // 计划可能只记录了部分格（逐格确认实绩时），其余格用实际值
       prev = r;
     }
     return { months, res: out };

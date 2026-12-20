@@ -519,3 +519,16 @@ body.sidemini .side-foot .sync-state { font-size: 0; } body.sidemini .side-foot 
 .via::before { content: "· "; }
 .lostmark { margin-left: 6px; font-size: 10.5px; color: var(--neg); border: 1px solid var(--neg); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
 .mrow small.via { font-weight: 400; }
+
+/* 逐格 实绩 / 预测 */
+.cstrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); margin: 8px 0 2px; }
+.seg.cst button { padding: 3px 12px; font-size: 12px; }
+.seg.cst button.on[data-st="actual"], .seg.cst button.on[data-cst="actual"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.seg.cst button.on[data-st="forecast"], .seg.cst button.on[data-cst="forecast"] { background: var(--hatch); color: var(--fc-head); font-weight: 600; }
+.cstmonth { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line-soft); font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* 和整月状态不同的格子：左侧一条色带（蓝 = 实绩，紫 = 预测） */
+.sheet td.v.cst { box-shadow: inset 3px 0 0 var(--accent); }
+.sheet td.v.cst.fc { box-shadow: inset 3px 0 0 var(--fc-head); }
+.sheet td.v.cst.now { box-shadow: inset 3px 0 0 var(--accent), inset -1px 0 0 var(--accent); }
+.sheet td.v.cst.fc.now { box-shadow: inset 3px 0 0 var(--fc-head), inset -1px 0 0 var(--accent); }
+.sheet .colhead .pill small { font-size: 10px; opacity: .8; }

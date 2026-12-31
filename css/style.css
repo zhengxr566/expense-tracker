@@ -3,30 +3,30 @@
    ============================================================ */
 :root {
   color-scheme: light;
-  --bg: #f4f5f7;
+  --bg: #f8fafc;
   --surface: #ffffff;
-  --surface-2: #f1f3f6;
-  --surface-3: #e6e9ee;
-  --line: #dfe3e9;
-  --line-soft: #ebeef2;
-  --text: #16202e;
+  --surface-2: #f3f7fb;
+  --surface-3: #e8eef5;
+  --line: #e3eaf2;
+  --line-soft: #eef2f7;
+  --text: #24303f;
   --text-2: #566273;
   --text-3: #6c7787;
-  --accent: #1f5fa0;
-  --accent-soft: rgba(31, 95, 160, .09);
-  --series-1: #1f5fa0;
-  --series-2: #b9772f;
+  --accent: #2f6fb0;
+  --accent-soft: rgba(74, 140, 207, .12);
+  --series-1: #4a8ccf;
+  --series-2: #cf8044;
   --series-3: #2f8f76;
   --neg: #b23a35;
   --pos: #23704f;
-  --fc-bg: #f6f4f9;
-  --fc-head: #6a5794;
-  --ac-head: #1f5fa0;
+  --fc-bg: #f9f7fc;
+  --fc-head: #7560a3;
+  --ac-head: #2f6fb0;
   --ov: #9a6424;
-  --calc-tint: rgba(60, 64, 80, .09);   /* 计算格底色（叠在预测月底色上） */
-  --hatch: rgba(106, 87, 148, .08);
-  --fill: #1b3a5c;      /* 实心按钮底色（配白字） */
-  --ink: #14243a;       /* 侧栏、主卡片的墨蓝 */
+  --calc-tint: rgba(70, 100, 140, .06);   /* 计算格底色（叠在预测月底色上） */
+  --hatch: rgba(117, 96, 163, .07);
+  --fill: #3877b8;      /* 实心按钮底色（配白字） */
+  --hero-a: #e9f2fc; --hero-b: #d8e8f7; --hero-text: #1d3b5c; --hero-line: #cfe0f1; --hero-chip: rgba(255, 255, 255, .7);
   --radius: 12px;
   --radius-sm: 8px;
   --shadow: 0 1px 2px rgba(16, 16, 24, .04), 0 1px 1px rgba(16, 16, 24, .02);
@@ -60,7 +60,7 @@
     --ov: #d6a261;
     --calc-tint: rgba(255, 255, 255, .06);
     --fill: #2f6aa8;
-    --ink: #0b0e13;
+    --hero-a: #14243a; --hero-b: #234a72; --hero-text: #ffffff; --hero-line: transparent; --hero-chip: rgba(255, 255, 255, .18);
     --hatch: rgba(167, 151, 207, .12);
     --shadow: none;
     --shadow-lg: 0 16px 48px rgba(0, 0, 0, .5);
@@ -98,7 +98,7 @@ kbd { font: 11px ui-monospace, "Cascadia Mono", Consolas, monospace; border: 1px
 .qa-btn {
   margin-top: 14px; display: flex; align-items: center; gap: 8px; justify-content: center;
   border: 0; border-radius: var(--radius-sm); padding: 9px 12px; cursor: pointer;
-  background: var(--fill); color: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(20, 36, 58, .25);
+  background: var(--fill); color: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(56, 119, 184, .22);
 }
 .qa-btn:hover { filter: brightness(1.06); }
 .qa-btn kbd { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .3); color: #fff; margin-left: auto; }
@@ -367,7 +367,7 @@ input.in.strong { font-weight: 650; }
   }
   .bottomnav button { flex-direction: column; gap: 2px; font-size: 10.5px; padding: 4px 8px; min-width: 56px; align-items: center; }
   .bottomnav button.on { color: var(--accent); }
-  .bottomnav .fab { background: var(--fill); color: #fff; width: 50px; height: 50px; min-width: 0; border-radius: 16px; justify-content: center; box-shadow: 0 4px 14px rgba(20, 36, 58, .35); margin-top: -18px; }
+  .bottomnav .fab { background: var(--fill); color: #fff; width: 50px; height: 50px; min-width: 0; border-radius: 16px; justify-content: center; box-shadow: 0 4px 14px rgba(56, 119, 184, .3); margin-top: -18px; }
   .bottomnav .fab svg { width: 24px; height: 24px; stroke-width: 2.2; }
   .pagehead h1 { font-size: 19px; }
   .kpi .value { font-size: 22px; }
@@ -671,10 +671,9 @@ body.filling, body.filling * { cursor: crosshair !important; user-select: none; 
 .dash .kpi .bar { height: 6px; margin-top: 12px; background: color-mix(in srgb, var(--text-3) 18%, transparent); }
 .dash .kpi .bar > i { background: var(--accent); }
 /* 主 KPI：SUM */
-.dash .kpi.hero { background: linear-gradient(150deg, #14243a, #234a72); border-color: transparent; color: #fff;
-  box-shadow: 0 10px 24px -14px rgba(20, 36, 58, .6); }
-.dash .kpi.hero .label, .dash .kpi.hero .meta { color: rgba(255,255,255,.82); }
-.dash .kpi.hero .chip { background: rgba(255,255,255,.18); color: #fff; }
+.dash .kpi.hero { background: linear-gradient(150deg, var(--hero-a), var(--hero-b)); border-color: var(--hero-line); color: var(--hero-text); }
+.dash .kpi.hero .label, .dash .kpi.hero .meta { color: color-mix(in srgb, var(--hero-text) 82%, transparent); }
+.dash .kpi.hero .chip { background: var(--hero-chip); color: var(--hero-text); }
 
 /* 图表卡片 */
 .dash .chart-legend { margin-bottom: 12px; }
@@ -711,13 +710,3 @@ body.filling, body.filling * { cursor: crosshair !important; user-select: none; 
 .gedit th.gauto { font-size: 11.5px; font-weight: 600; color: var(--text-2); vertical-align: bottom; text-align: right; }
 .gedit th.gauto small { display: block; font-weight: 400; color: var(--text-3); }
 .gedit td.gauto { text-align: right; vertical-align: middle; font-variant-numeric: tabular-nums; font-size: 12.5px; font-weight: 600; padding-right: 8px; }
-
-/* 侧栏：墨蓝底（在侧栏内重设颜色变量，里面的文字、标签、按钮自动跟随） */
-.side {
-  --surface: var(--ink); --surface-2: rgba(255, 255, 255, .07); --surface-3: rgba(255, 255, 255, .12);
-  --line: rgba(255, 255, 255, .14); --line-soft: rgba(255, 255, 255, .10);
-  --text: #f2f5f9; --text-2: #b4c0cf; --text-3: #8d9bad;
-  --accent: #ffffff; --accent-soft: rgba(255, 255, 255, .12); --fill: #a0611f;
-  --ac-head: #a9cbee; --fc-head: #c9bce6; --fc-bg: transparent; --pos: #7fcba6; --neg: #f0a19c;
-  color: var(--text);
-}
